@@ -23,7 +23,8 @@ body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
 .video-info-detail-list{height:24px}.player-wrap{width:820px;height:460px}
 .bpx-player-container{background:#101820}.bpx-player-video-wrap{height:calc(100% - 56px)}.bpx-player-sending-bar{height:56px}video{display:block;width:100%;height:100%}
 .up-info-container{height:104px}.recommend-list-v1{margin-top:12px}
-.video-page-card-small{height:95px}.pic-box{background:#b4c5ce}.card-box{display:flex}
+.video-page-card-small{height:95px}.pic-box{position:relative;background:#b4c5ce}.card-box{display:flex}
+.pic-box .video-awesome-img{position:absolute;top:0;width:158px;height:89px}.b-img__inner{width:158px;height:89px}
 .video-toolbar-left{height:40px}.video-desc{height:80px}
 </style></head><body><header class="bili-header">Native header</header><div id="app">
 <div id="mirror-vdcon" class="video-container-v1"><div class="left-container">
@@ -45,7 +46,7 @@ def main():
     content = next(entry for entry in manifest['content_scripts'] if 'src/core/app.js' in entry.get('js', []))
     css = '\n'.join((ROOT / name).read_text(encoding='utf-8') for name in content['css'])
     sources = '\n;\n'.join((ROOT / name).read_text(encoding='utf-8') for name in content['js'] if name not in ['src/core/app.js', 'src/page/preflight.js'])
-    card = '<div class="video-page-card-small"><a class="card-box" href="/video/BVrelated"><div class="pic-box"></div><div class="info"><span class="title">旅行中的片刻宁静</span><span class="upname">海岸手记</span><span class="playinfo">2.4 万播放</span></div></a></div>'
+    card = '<div class="video-page-card-small"><a class="card-box" href="/video/BVrelated"><div class="pic-box"><div class="video-awesome-img"><div class="b-img"><img class="b-img__inner" alt=""></div></div></div><div class="info"><span class="title">旅行中的片刻宁静</span><span class="upname">海岸手记</span><span class="playinfo">2.4 万播放</span></div></a></div>'
     fixture = FIXTURE.replace('__CSS__', css).replace('__CARDS__', card * 4)
     errors = []
     results = []
@@ -98,6 +99,15 @@ def main():
             settle(page)
             same(before, geometry(page))
             assert page.locator('.bt-watch-author-row').count() == 1
+            cover = page.locator('.recommend-list-v1 .pic-box').first.bounding_box()
+            image = page.locator('.recommend-list-v1 .b-img__inner').first.bounding_box()
+            for dimension in ('width', 'height'):
+                assert abs(cover[dimension] - image[dimension]) < 0.2, (cover, image)
+            if width >= 1500:
+                author = page.locator('.bt-watch-author-row').bounding_box()
+                toolbar = page.locator('#arc_toolbar_report').bounding_box()
+                assert abs((author['y'] + author['height'] / 2) - (toolbar['y'] + toolbar['height'] / 2)) < 0.1, (author, toolbar)
+                assert author['x'] + author['width'] <= toolbar['x'], (author, toolbar)
             assert page.evaluate("__native===document.querySelector('#native-video')&&__toolbar===document.querySelector('#arc_toolbar_report')")
             # Bilibili's hydration may rewrite these non-core classes after
             # the decorator has marked them. Keep the native nodes and their

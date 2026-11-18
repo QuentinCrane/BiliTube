@@ -31,6 +31,7 @@ body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
 .bpx-player-ctrl-btn{position:relative;width:36px;height:36px;cursor:pointer;text-align:center;line-height:22px}
 .bpx-player-ctrl-btn[data-control-collapsed="true"]{display:none!important}
 .bpx-player-ctrl-btn-icon{width:24px;height:22px}
+.bpx-player-ctrl-btn-icon>.bpx-common-svg-icon{display:inline-flex;width:24px;height:22px;vertical-align:middle}
 .bpx-player-ctrl-quality-result-name,.bpx-player-ctrl-playbackrate-result{white-space:nowrap}
 .bpx-player-ctrl-eplist{visibility:hidden;width:0;padding:0}
 .bpx-player-pc-app[data-screen="normal"] .bpx-player-ctrl-eplist{visibility:visible;width:36px}
@@ -45,7 +46,7 @@ body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
  <div class="bpx-player-control-top"><div class="bpx-player-progress-area"><div class="bpx-player-progress-schedule"><div class="bpx-player-progress-schedule-current"></div></div></div></div>
  <div class="bpx-player-control-bottom"><div class="bpx-player-control-bottom-left">
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-prev" style="display:none" role="button">上一段</div>
-  <div class="bpx-player-ctrl-btn bpx-player-ctrl-play" role="button" tabindex="0" aria-label="播放"><div class="bpx-player-ctrl-btn-icon">▶</div></div>
+  <div class="bpx-player-ctrl-btn bpx-player-ctrl-play" role="button" tabindex="0" aria-label="播放"><div class="bpx-player-ctrl-btn-icon"><span class="bpx-common-svg-icon"><svg viewBox="0 0 24 24"><path d="M6 3v18l14-9z" fill="white"/></svg></span></div></div>
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-time" role="button"><input class="bpx-player-ctrl-time-seek"><div class="bpx-player-ctrl-time-label">00:12 / 33:06</div></div>
  </div><div class="bpx-player-control-bottom-right">
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-quality" role="button"><div class="bpx-player-ctrl-quality-result"><span class="bpx-player-ctrl-quality-result-name">720P 准高清</span></div><div class="bpx-player-ctrl-quality-menu-wrap"><div class="bpx-player-ctrl-quality-menu"><button>自动</button></div></div></div>
@@ -82,6 +83,17 @@ window.addOptionalControls=()=>{
 </script></body></html>'''
 
 
+def assert_icon_alignment(page):
+    offsets = page.evaluate('''() => [...document.querySelectorAll('.bpx-player-control-bottom .bpx-player-ctrl-btn-icon svg')]
+      .map(svg => {
+        const icon = svg.getBoundingClientRect(), button = svg.closest('.bpx-player-ctrl-btn');
+        if (!icon.width || !icon.height || getComputedStyle(svg).visibility==='hidden') return null;
+        const hit = button.getBoundingClientRect();
+        return {control:button.className, x:Math.abs((icon.x+icon.width/2)-(hit.x+hit.width/2)), y:Math.abs((icon.y+icon.height/2)-(hit.y+hit.height/2))};
+      }).filter(Boolean)''')
+    assert offsets and all(item['x'] <= 1 and item['y'] <= 0.75 for item in offsets), offsets
+
+
 def offline(playwright, checks):
     css = (ROOT / 'src/styles/core.css').read_text(encoding='utf-8')
     browser = playwright.chromium.launch(executable_path=BROWSER, headless=True)
@@ -93,8 +105,8 @@ def offline(playwright, checks):
     eplist = page.locator('.bpx-player-ctrl-eplist')
     expect(prev).to_be_hidden()
     assert eplist.evaluate("el=>getComputedStyle(el).visibility==='hidden' && el.getBoundingClientRect().width===0")
-    assert left.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
-    assert page.locator('.bpx-player-ctrl-play').evaluate("el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'")
+    assert page.locator('.bpx-player-ctrl-play').evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+    assert_icon_alignment(page)
     page.evaluate('addOptionalControls()')
     subtitle=page.locator('.bpx-player-ctrl-subtitle')
     optional=page.locator('.fixture-optional')
@@ -167,6 +179,7 @@ def offline(playwright, checks):
     }''')
     for control in ('play', 'quality', 'subtitle', 'setting', 'volume', 'wide', 'web', 'full'):
         page.locator(f'.bpx-player-ctrl-{control}').click(trial=True)
+    assert_icon_alignment(page)
     expect(optional).to_be_hidden()
     left_box, right_box = left.bounding_box(), right.bounding_box()
     assert left_box['y'] + left_box['height'] <= right_box['y'], (left_box, right_box)
@@ -321,7 +334,8 @@ def live(playwright, checks):
           return {visible:s.display!=='none'&&s.visibility!=='hidden'&&a.height>0,difference:Math.abs((a.top+a.height/2)-(b.top+b.height/2))};
         }).filter(item=>item.visible)''')
         assert alignment and all(item['difference']<1.1 for item in alignment), alignment
-        assert page.locator('.bpx-player-control-bottom-left').first.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+        assert play.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+        assert_icon_alignment(page)
         toggle = page.locator('.bpx-player-ctrl-setting-loop input').first
         before = toggle.is_checked()
         page.locator('.bpx-player-ctrl-setting-loop .bui-switch-label').first.click()

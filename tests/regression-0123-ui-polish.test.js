@@ -18,7 +18,7 @@ test('Watch marks every recommendation container and never treats generic card i
 
 test('Watch recommendation styling is scoped to the whole native aside so lazy-loaded cards keep metadata visible', () => {
   const css = read('src/styles/core.css');
-  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*video-page-card-small[^)]*\)\s+\.card-box[^\{]*\{[^}]*grid-template-columns\s*:\s*168px\s+minmax\(0,1fr\)/s);
+  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*video-page-card-small[^)]*\)\s+\.card-box[^\{]*\{[^}]*grid-template-columns\s*:\s*var\(--bt-watch-thumbnail-w\)\s+minmax\(0,1fr\)/s);
   assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*\.title[^)]*\)\{[^}]*-webkit-line-clamp\s*:\s*2/s);
   assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*(?:upname|name|playinfo|meta)[^)]*\)\{[^}]*display\s*:\s*(?:block|flex|inline-flex)!important/s);
 });
