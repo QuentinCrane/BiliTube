@@ -62,6 +62,39 @@ python scripts/watch_navigation_probe.py --clicks 2
 
 本次本地原始数据位于 `output/performance-audit/baseline-final.json`、`output/performance-audit/optimized-final.json`。公开页面结果位于 `output/performance-watch-navigation-final/report.json` 和 `output/performance-watch-startup/report.json`。`output/` 为忽略目录，不随源码发布。
 
+## 请求开销和窗口适配（2026-11-18）
+
+- 首页关注专题与动态首屏共用 10 秒缓存，含并发中的请求。手动刷新仍会读取最新数据。指定收藏夹 ID 时，收藏夹列表与文件夹内容并行读取。搜索结果或已完成的详情补充提供 `cid` 时，悬停预览直接请求播放地址。
+- 内容脚本按路由策略覆盖的主机注入。页面桥接在解析 URL 前过滤无关流量，并复用已识别的请求信息。重放搜索首屏时每次只发送一次快照。[Chrome 内容脚本匹配规则](https://developer.chrome.com/docs/extensions/reference/manifest/content-scripts)
+- 普通列表由浏览器在 224、320、480 px 三档中为延迟加载的封面选图。首批 4 张保持高优先级，CDN 拒绝变体时回退到原图。测试同时验证旧封面和预览节点保留，以及替换封面失败后回退到新封面的原图。[HTML 响应式图片规范](https://html.spec.whatwg.org/multipage/images.html#sizes-attributes)
+- 网格根据内容区宽度决定列数，搜索、收藏夹和稍后再看的结构按容器宽度调整。窄版搜索保留刷新和筛选，频道长名称可以换行。普通 Watch 在窄窗将推荐区放到主内容下方，设置页保留横向分组导航。
+
+对比使用改动前的工作区快照。浏览器为 Edge 157.0.4341.60。
+
+| 对照场景 | 修改前 | 修改后 |
+| --- | ---: | ---: |
+| 首页关注与动态首屏同时读取时的 API 请求数 | 2 | 1 |
+| 一条播放器请求与 200 条无关 XHR 的 URL 解析次数 | 201 | 0 |
+| 已知收藏夹入口的冷读取中位数，每条模拟接口延迟 150 ms，取 5 次 | 313 ms | 156 ms |
+| 初始标记为 eager 的封面数量 | 8 | 4 |
+| 8 张相同 CDN 封面，480 px 与 320 px 版本的响应体总量 | 127,260 B | 74,422 B（−41.5%） |
+
+收藏夹耗时来自模拟接口。图片数据是实际 CDN 样本，浏览器按显示尺寸和设备缩放选图，整页流量随内容和设备变化。在 1536 px 夹具中，1× 缩放下测量的卡片选择 320 px 封面，2× 缩放下选择 480 px 封面。
+
+72 个路由样例在 320、390、580、760、900、1120、1440、1920、2560 px 下验证了路由策略、扩展导航的几何和扩展接管页面的横向溢出。另用临时未登录的真实 Edge 查看首页各分类、搜索各 Tab、动态、普通和列表播放页、历史、频道各入口、收藏、原生分区、直播、消息、创作中心、账号及设置。普通 Watch 连续两次点击真实相关推荐，两次均为同页切换且媒体继续播放。消息、创作等页面在未登录时可能跳转，私人数据和账号写入用隔离夹具验证。直播、番剧及部分原生分区的业务区仍受原站最小宽度约束。
+
+```powershell
+node --test tests/*.test.js
+node scripts/verify.mjs
+python scripts/responsive_media_smoke.py
+python scripts/refresh_experience_smoke.py
+python scripts/watch_layout_smoke.py
+python scripts/media_continuity_smoke.py
+python scripts/performance_audit.py --runs 3
+```
+
+本机逐页矩阵、封面样本及前后探针保存在 `output/performance-responsive/`。
+
 ## 资源分配与视频加载（2026-11-01）
 
 这一轮只动三类开销：**图片请求字节数**、**Hover Preview 取流的额外往返**、**预览结果的重复查询**。所有数字由 `python scripts/resource_audit.py` 复现。
