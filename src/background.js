@@ -70,6 +70,14 @@ async function first(urls) {
 function digits(value) { return String(value || '').replace(/\D/g, ''); }
 function validBvid(value) { const bvid = String(value || '').trim(); return /^BV[0-9A-Za-z]+$/.test(bvid) ? bvid : ''; }
 
+function loadDynamic(offset = '') {
+  return cached(`dynamic:${offset || 'first'}`, 10000, () => {
+    const query = new URLSearchParams({ type:'all' });
+    if (offset) query.set('offset', offset);
+    return json(`https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?${query}`);
+  });
+}
+
 let wbiKeysCache = null;
 let wbiKeysPromise = null;
 const HOME_REGION_RIDS = { knowledge:36, tech:188, game:4, music:3, film:181 };
@@ -119,6 +127,9 @@ async function handle(type, params = {}) {
   // Drop later pages too, so pagination after a refresh uses the new feed.
   // The cache's entry check prevents older reads from refilling these entries.
   if (params.forceFresh === true) {
+    if (type === 'home-sections' && (!Array.isArray(params.sections) || params.sections.includes('followed'))) {
+      cache.delete('dynamic:first');
+    }
     const prefixes = {
       home:['home:'], 'home-category':[`home-category:${params.category || ''}`],
       'home-sections':['home-sections'], search:['search:'], dynamic:['dynamic:'],
@@ -153,7 +164,7 @@ async function handle(type, params = {}) {
   }
   if (type === 'home-sections') {
     const endpoints = {
-      followed:'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=all',
+      followed:null,
       live:'https://api.live.bilibili.com/xlive/web-interface/v1/webMain/getMoreRecList?platform=web&web_location=333.1007',
       bangumi:'https://api.bilibili.com/pgc/web/timeline?types=1&before=2&after=2',
       popular:'https://api.bilibili.com/x/web-interface/popular?ps=12&pn=1',
@@ -162,7 +173,7 @@ async function handle(type, params = {}) {
     // own endpoint, and enabling another shelf can reuse successful reads.
     const sections = Array.isArray(params.sections) ? params.sections : Object.keys(endpoints);
     const requested = [...new Set(sections.filter(key => Object.hasOwn(endpoints, key)))];
-    const values = await Promise.all(requested.map(key => cached(`home-sections:${key}`, 30000, () => json(endpoints[key]))));
+    const values = await Promise.all(requested.map(key => key === 'followed' ? loadDynamic() : cached(`home-sections:${key}`, 30000, () => json(endpoints[key]))));
     return Object.fromEntries(requested.map((key, index) => [key, values[index]]));
   }
   if (type === 'search-suggest') {
@@ -223,11 +234,7 @@ async function handle(type, params = {}) {
   }
   if (type === 'account') return cached('account', 30000, () => json('https://api.bilibili.com/x/web-interface/nav'));
   if (type === 'subscriptions') return cached('subscriptions', 45000, () => json('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/nav'));
-  if (type === 'dynamic') {
-    const offset = String(params.offset || '');
-    const q = new URLSearchParams({ type:'all', offset });
-    return cached(`dynamic:${offset || 'first'}`, 10000, () => json(`https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?${q}`));
-  }
+  if (type === 'dynamic') return loadDynamic(String(params.offset || ''));
   if (type === 'watchlater') return cached('watchlater', 15000, async () => {
     const current = await json('https://api.bilibili.com/x/v2/history/toview/web');
     if (current && current.code === 0) return current;
@@ -277,13 +284,17 @@ async function handle(type, params = {}) {
     const mid = digits(params.mid); if (!mid) return { mid:'', folders:null, resources:null, mediaId:'', page:1, hasMore:false };
     const page = Math.max(1, Math.min(100, Number(params.page || 1) || 1));
     const keyword = String(params.keyword || '').trim();
-    const folders = await cached(`favorite-folders:${mid}`, 30000, () => json(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(mid)}`));
     let mediaId = digits(params.mediaId);
-    if (!mediaId && folders && folders.code === 0 && folders.data && Array.isArray(folders.data.list) && folders.data.list[0]) mediaId = digits(folders.data.list[0].id);
-    let resources = null;
-    if (mediaId) {
-      const q = new URLSearchParams({media_id:mediaId,pn:String(page),ps:'30',keyword,order:'mtime',type:'0',tid:'0',platform:'web'});
-      resources = await cached(`favorite-resources:${mediaId}:${page}:${encodeURIComponent(keyword)}`, 15000, () => json(`https://api.bilibili.com/x/v3/fav/resource/list?${q}`));
+    const loadResources = id => {
+      const query = new URLSearchParams({media_id:id,pn:String(page),ps:'30',keyword,order:'mtime',type:'0',tid:'0',platform:'web'});
+      return cached(`favorite-resources:${id}:${page}:${encodeURIComponent(keyword)}`, 15000, () => json(`https://api.bilibili.com/x/v3/fav/resource/list?${query}`));
+    };
+    const folderRequest = cached(`favorite-folders:${mid}`, 30000, () => json(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(mid)}`));
+    // Deep links and pagination already know the folder ID.
+    let [folders, resources] = await Promise.all([folderRequest, mediaId ? loadResources(mediaId) : null]);
+    if (!mediaId && folders?.code === 0 && Array.isArray(folders.data?.list)) {
+      mediaId = digits(folders.data.list[0]?.id);
+      if (mediaId) resources = await loadResources(mediaId);
     }
     const hasMore = Boolean(resources && resources.code === 0 && resources.data && resources.data.has_more);
     return { mid, folders, resources, mediaId, page, hasMore };

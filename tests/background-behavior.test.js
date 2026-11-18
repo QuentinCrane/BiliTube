@@ -45,6 +45,23 @@ test('refresh bypasses cached reads and invalidates later pages of that feed',as
   await h.request('dynamic',{offset:'next'});assert.equal(h.urls.length,4);
 });
 
+test('home followed shelf and Dynamic share the first read, including its in-flight request', async () => {
+  const h = createHarness();
+  const shelf = {sections:['followed']};
+  const [home, dynamic] = await Promise.all([h.request('home-sections', shelf), h.request('dynamic')]);
+  assert.equal(home.data.followed, dynamic.data);
+  assert.equal(h.urls.length, 1);
+  await h.request('dynamic', {offset:'older'});
+  await h.request('home-sections', {...shelf, forceFresh:true});
+  assert.equal(h.urls.length, 3);
+  await h.request('dynamic', {offset:'older'});
+  await h.request('dynamic');
+  assert.equal(h.urls.length, 3);
+  await h.request('dynamic', {forceFresh:true});
+  await h.request('home-sections', shelf);
+  assert.equal(h.urls.length, 4);
+});
+
 test('history replacement request is retired in favor of native history', async () => {
   const h=createHarness();
   const result=await h.request('history',{max:123,business:'archive',viewAt:456});
@@ -94,6 +111,31 @@ test('favorite search is scoped to one folder and caches each keyword and page s
   assert.equal(urls[1].searchParams.get('keyword'),'相机 & 猫');
   assert.equal(urls[2].searchParams.get('keyword'),'其他');
   assert.equal(urls[3].searchParams.get('media_id'),'43');
+});
+
+test('a known favorite folder starts its resource read while the folder list is pending', async () => {
+  let release;
+  const folderGate = new Promise(resolve => { release = resolve; });
+  const h = createHarness(async url => {
+    if (url.includes('/folder/')) {
+      await folderGate;
+      return {ok:true, json:async () => ({code:0, data:{list:[{id:'7'}]}})};
+    }
+    return {ok:true, json:async () => ({code:0, data:{medias:[], has_more:true}})};
+  });
+  const selectedFolder = h.request('favorites', {mid:'123', mediaId:'42'});
+  const defaultFolder = h.request('favorites', {mid:'123'});
+  await new Promise(resolve => setImmediate(resolve));
+  const earlyUrls = h.urls.slice();
+  release();
+
+  const [selected, fallback] = await Promise.all([selectedFolder, defaultFolder]);
+  assert.equal(earlyUrls.length, 2);
+  assert.ok(earlyUrls.some(url => url.includes('/resource/list?media_id=42&')));
+  assert.ok(h.urls.some(url => url.includes('/resource/list?media_id=7&')));
+  assert.equal(selected.data.mediaId, '42');
+  assert.equal(fallback.data.mediaId, '7');
+  assert.equal(selected.data.hasMore, true);
 });
 
 test('home category uses a public region ranking endpoint', async () => {

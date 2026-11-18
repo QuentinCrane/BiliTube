@@ -333,7 +333,7 @@
       if (!bvid || !title) return null;
       const publishedAt = timestampSeconds(item.pubdate || item.pub_time || item.ctime);
       return {
-        kind:'video', bvid, aid:Number(item.aid || 0), title,
+        kind:'video', bvid, aid:Number(item.aid || 0), cid:Number(item.cid) || 0, title,
         href:`https://www.bilibili.com/video/${bvid}`,
         thumbnail:mediaUrl(item.pic), duration:String(item.duration || ''),
         author:stripHtml(item.author || item.up_name || ''), avatar:mediaUrl(item.upic || item.face || ''),
@@ -348,7 +348,7 @@
     if(!item)return null;
     const owner=item.owner||{}, publishedAt=timestampSeconds(item.pubdate||item.ctime);
     return {
-      aid:Number(item.aid||0), avatar:mediaUrl(owner.face),
+      aid:Number(item.aid||0), cid:Number(item.cid || item.pages?.[0]?.cid) || 0, avatar:mediaUrl(owner.face),
       author:stripHtml(owner.name||''), authorHref:owner.mid?`https://space.bilibili.com/${owner.mid}`:'',
       description:stripHtml(item.desc||''), publishedAt,
       meta:[item.stat&&item.stat.view!=null?`${compactNumber(item.stat.view)}${T('views','播放')}`:'',formatRelativeTime(publishedAt,nowSeconds)].filter(Boolean).join(' · '),

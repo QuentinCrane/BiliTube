@@ -63,12 +63,14 @@ test('search DOM-shaped item normalization keeps distinct video and author links
 
 test('search cards retain result fields and fill missing details from video metadata', () => {
   const now=1_800_000_000;
-  const api=Data.normalizeSearch({code:0,data:{result:[{bvid:'BVtest',aid:12,title:'<em>相机</em>',mid:42,author:'作者',play:12345,pubdate:now-86400,description:'简介 <em>文字</em>',upic:'//i0.hdslb.com/face.jpg'}]}},now)[0];
+  const api=Data.normalizeSearch({code:0,data:{result:[{bvid:'BVtest',aid:12,cid:34,title:'<em>相机</em>',mid:42,author:'作者',play:12345,pubdate:now-86400,description:'简介 <em>文字</em>',upic:'//i0.hdslb.com/face.jpg'}]}},now)[0];
   assert.equal(api.description,'简介 文字');assert.equal(api.meta,'1.2万播放 · 1天前');assert.equal(api.avatar,'https://i0.hdslb.com/face.jpg');assert.equal(api.aid,12);
   const native=Data.normalizeSearch({code:0,data:{result:[{bvid:'BVdom',title:'原生',author:'作者',viewText:'27万',publishedText:'3天前'}]}},now)[0];
   assert.equal(native.meta,'27万播放 · 3天前');
-  const detail=Data.normalizeSearchDetail({code:0,data:{aid:12,owner:{mid:42,name:'作者',face:'//i0.hdslb.com/face.jpg'},stat:{view:12345},pubdate:now-86400,desc:'视频简介'}},now);
+  assert.equal(api.cid,34);assert.equal(native.cid,0);
+  const detail=Data.normalizeSearchDetail({code:0,data:{aid:12,pages:[{cid:34}],owner:{mid:42,name:'作者',face:'//i0.hdslb.com/face.jpg'},stat:{view:12345},pubdate:now-86400,desc:'视频简介'}},now);
   assert.equal(detail.avatar,'https://i0.hdslb.com/face.jpg');assert.equal(detail.authorHref,'https://space.bilibili.com/42');assert.equal(detail.description,'视频简介');assert.equal(detail.meta,api.meta);
+  assert.equal(detail.cid,34);
   assert.equal(Data.normalizeSearchDetail({code:-403}),null);
 });
 
