@@ -16,6 +16,7 @@ REGIONS = {'player': '#playerWrap', 'title': '.video-info-container',
 FIXTURE = """<!doctype html><html class="bilitube-watch-preflight bt-glass-mode" data-bt-theme="light">
 <head><meta charset="utf-8"><style>__CSS__</style><style>
 body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
+#app{min-width:1080px}
 .video-container-v1{display:flex;width:1200px;margin:auto}
 .left-container{width:820px}.right-container{width:350px;margin-left:30px}
 .video-info-container{height:90px}.video-info-container h1{font-size:24px;margin:12px 0}
@@ -80,7 +81,7 @@ def main():
             page.evaluate("theme=>__watch.mount({bvid:'BVfixture',creator:{name:'海岸手记',href:'https://space.bilibili.com/123'}},{canDecorateAuthor:()=>__hydrated,toggleWatchLater:async()=>true,followSpace:async()=>true},theme,{href:location.href})", theme)
             settle(page)
 
-        for width, theme in [(390,'light'), (1000,'dark'), (1440,'light'), (1920,'dark')]:
+        for width, theme in [(320,'light'), (390,'light'), (1000,'dark'), (1440,'light'), (1920,'dark')]:
             page = setup(width, theme)
             before = geometry(page)
             assert before['player']['y'] == 72, before
@@ -114,9 +115,13 @@ def main():
             assert page.evaluate('window.__nativeLikeClicked === true')
             page.evaluate('window.scrollTo(0,0)')
             settle(page)
+            related = page.locator('.recommend-list-v1')
+            assert related.is_visible()
             if width > 900:
-                assert page.locator('.recommend-list-v1').is_visible()
-                assert page.locator('.recommend-list-v1').bounding_box()['y'] == 72
+                assert related.bounding_box()['y'] == 72
+            else:
+                main = page.locator('.bt-native-watch-main').bounding_box()
+                assert related.bounding_box()['y'] >= main['y'] + main['height']
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
             page.screenshot(path=str(OUTPUT / f'{width}-ready.png'))
             score = page.evaluate('__shifts.reduce((a,b)=>a+b,0)')

@@ -1,0 +1,114 @@
+"""Check real viewport layout, cover selection and reconciliation in Chromium."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlsplit
+
+from playwright.sync_api import sync_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_BROWSER = r'C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe'
+RENDER = r"""() => {
+  const href = 'https://www.bilibili.com/';
+  const videos = Array.from({length:30},(_,i)=>({
+    kind:'video', bvid:`BVfixture${i}`, title:`Video ${i}`,
+    href:`${href}video/BVfixture${i}`, thumbnail:`https://i0.hdslb.com/fixture/${i}.jpg`,
+  }));
+  const shell = BiliTubeShell.createController(document);
+  const data = {href, route:'home', category:'all', videos, hasMore:false};
+  shell.ensure(data,{});
+  shell.render('home',data);
+  window.fixture = {shell,data};
+}"""
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--browser', default=os.environ.get('BROWSER_EXECUTABLE', DEFAULT_BROWSER))
+    parser.add_argument('--source-dir', type=Path, default=ROOT)
+    parser.add_argument('--measure-only', action='store_true')
+    parser.add_argument('--output', type=Path, default=ROOT / 'output/responsive-media/report.json')
+    args = parser.parse_args()
+    source = args.source_dir.resolve()
+    css = (source / 'src/styles/core.css').read_text(encoding='utf-8')
+    scripts = '\n;\n'.join((source / f'src/core/{name}.js').read_text(encoding='utf-8') for name in ('ui','reconcile','shell'))
+    results = []
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.browser, headless=True)
+        for width, scale in [(1536,1),(1536,2),(320,1)]:
+            requests = []
+            page = browser.new_page(viewport={'width':width, 'height':850}, device_scale_factor=scale, reduced_motion='reduce')
+
+            def artwork(route):
+                path = urlsplit(route.request.url).path
+                requests.append(path)
+                variant = re.search(r'@(\d+)w_(\d+)h', path)
+                if variant and 'new-cover' in path:
+                    route.fulfill(status=404, body='missing variant')
+                    return
+                w, h = variant.groups() if variant else (640, 360)
+                route.fulfill(content_type='image/svg+xml', body=f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}"><rect width="100%" height="100%" fill="teal"/></svg>')
+
+            page.route('https://i0.hdslb.com/fixture/**', artwork)
+            page.set_content(f'<!doctype html><style>body{{margin:0}}{css}</style><body></body>')
+            page.add_script_tag(content=scripts)
+            page.evaluate(RENDER)
+            image = page.locator('.bt-video-card img.bt-thumb-image').nth(4)
+            image.scroll_into_view_if_needed()
+            page.wait_for_function("document.querySelectorAll('.bt-thumb-image')[4].naturalWidth > 0")
+            initial = image.evaluate('img=>({url:img.currentSrc, width:img.clientWidth})')
+            metrics = page.evaluate("""() => ({
+              eager:document.querySelectorAll('.bt-thumb-image[loading=eager]').length,
+              columns:getComputedStyle(document.querySelector('.bt-video-grid')).gridTemplateColumns.split(' ').length,
+              overflow:document.documentElement.scrollWidth-innerWidth,
+            })""")
+            result = {'viewport':width,'scale':scale,'initial':initial,**metrics}
+            if width == 1536 and scale == 1:
+                page.evaluate("""() => {
+                  window.initialImage=document.querySelectorAll('.bt-thumb-image')[4];
+                  const {shell,data}=fixture;
+                  shell.setCollapsed(true,{instant:true});
+                  shell.render('home',data);
+                }""")
+                result['collapsedColumns'] = page.locator('.bt-video-grid').first.evaluate("grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length")
+                result['sameImage'] = image.evaluate('img=>img===initialImage')
+                page.evaluate("""() => {
+                  const {shell,data}=fixture;
+                  const videos=data.videos.map((item,i)=>i===4?{...item,thumbnail:'https://i0.hdslb.com/fixture/new-cover.jpg'}:item);
+                  shell.render('home',{...data,videos});
+                }""")
+                image.scroll_into_view_if_needed()
+                if args.measure_only:
+                    page.wait_for_load_state('networkidle')
+                else:
+                    page.wait_for_function("""() => {
+                      const img=document.querySelectorAll('.bt-thumb-image')[4];
+                      return img.currentSrc.endsWith('/new-cover.jpg') && img.naturalWidth > 0;
+                    }""")
+                result['fallback'] = image.evaluate('img=>({url:img.currentSrc, loaded:img.naturalWidth>0, settled:img.parentElement.classList.contains("is-image-loaded")})')
+                result['fallbackRequests'] = [path for path in requests if 'new-cover' in path]
+                if not args.measure_only:
+                    assert result['collapsedColumns'] > result['columns'], result
+                    assert result['sameImage'], result
+                    assert result['fallback']['url'].endswith('/new-cover.jpg'), result
+                    assert result['fallback']['loaded'] and result['fallback']['settled'], result
+                    assert len(result['fallbackRequests']) == 2, result
+            if not args.measure_only:
+                expected = 480 if scale == 2 else 320
+                assert f'@{expected}w_' in initial['url'], result
+                assert metrics['eager'] == 4 and metrics['overflow'] <= 1, result
+            results.append(result)
+            page.close()
+        report = {'browser':browser.version, 'results':results}
+        browser.close()
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    print(json.dumps(report,ensure_ascii=False,indent=2))
+
+
+if __name__ == '__main__':
+    main()

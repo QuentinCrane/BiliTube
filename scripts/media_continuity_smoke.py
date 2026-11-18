@@ -29,7 +29,7 @@ def main():
     css = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in content["css"])
     mock = MOCK.replace("motionMode:'reduced'", "motionMode:'full',theme:'light'").replace("duration:'2:00', mid:123", "pic:'https://fixture.invalid/thumb.svg',duration:'2:00', mid:123")
     mock += r"""
-    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=0;window.__revealRecords=[];window.__pauseReveal=false;
+    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=new WeakMap();window.__revealRecords=[];window.__pauseReveal=false;
     chrome.storage.onChanged.addListener=listener=>{window.__settingsListener=listener};
     chrome.storage.local.set=values=>{
       const value=JSON.parse(JSON.stringify(values.bilitubeCoreSettings));window.__savedSettings=value;
@@ -43,7 +43,9 @@ def main():
       send(message,done);
     };
     document.addEventListener('loadstart',event=>{if(event.target.tagName==='VIDEO')window.__loadStarts++},true);
-    document.addEventListener('load',event=>{if(event.target.matches?.('.bt-thumb-image'))window.__imageLoads++},true);
+    document.addEventListener('load',event=>{
+      if(event.target.matches?.('.bt-thumb-image'))window.__imageLoads.set(event.target,(window.__imageLoads.get(event.target)||0)+1);
+    },true);
     addEventListener('DOMContentLoaded',()=>{
       const animate=document.documentElement.animate.bind(document.documentElement);
       document.documentElement.animate=(frames,options)=>{
@@ -85,10 +87,20 @@ def main():
         page.evaluate("window.__image=document.querySelector('.bt-thumb-image');window.__card=document.querySelector('.bt-video-card');window.__hold=true")
         page.locator('.bt-video-card').first.hover()
         page.wait_for_function("document.querySelector('.bt-preview-video')?.currentTime>0.2")
-        page.evaluate("window.__video=document.querySelector('.bt-preview-video');window.__time=window.__video.currentTime;window.__initialLoads=window.__loadStarts;window.__initialImageLoads=window.__imageLoads;window.__deliverShelves()")
+        page.evaluate("""() => {
+          window.__video=document.querySelector('.bt-preview-video');window.__time=window.__video.currentTime;
+          window.__initialLoads=window.__loadStarts;
+          window.__initialImageLoads=[...document.querySelectorAll('.bt-thumb-image')]
+            .filter(img=>window.__imageLoads.has(img)).map(img=>[img,window.__imageLoads.get(img)]);
+          window.__deliverShelves();
+        }""")
         expect(page.locator('.bt-home-shelf')).to_have_count(1)
         page.wait_for_timeout(200)
-        assert page.evaluate("window.__video===document.querySelector('.bt-preview-video')&&window.__video.currentTime>window.__time&&window.__image===document.querySelector('.bt-thumb-image')&&window.__loadStarts===window.__initialLoads&&window.__imageLoads===window.__initialImageLoads")
+        assert page.evaluate("""() => {
+          const sameMedia=window.__video===document.querySelector('.bt-preview-video')&&window.__image===document.querySelector('.bt-thumb-image');
+          return sameMedia&&window.__video.currentTime>window.__time&&window.__loadStarts===window.__initialLoads&&
+            window.__initialImageLoads.every(([img,loads])=>img.isConnected&&window.__imageLoads.get(img)===loads);
+        }""")
         report["checks"].append("late home shelves retain loaded image, playing video, and media load counts")
 
         # Keyboard activation keeps the pointer on the preview card so its

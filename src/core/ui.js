@@ -442,26 +442,41 @@
     if(!width||!height)return `${bare}${tail}`;
     return `${bare}@${Math.round(width)}w_${Math.round(height)}h_1c${format?`.${format}`:''}${tail}`;
   }
-  function progressiveImage(src,box,priority=false,staging=false,size=null){
+  function progressiveImage(src,box,priority=false,staging=false){
     const full=String(src||'');
-    const rendered=size?sizedImage(full,size.w,size.h):full;
+    const rendered=sizedImage(full,480,270);
     const settled=imageLoadStates.get(full);
     const img=e('img',settled?'bt-thumb-image is-loaded':'bt-thumb-image is-loading is-preview');
-    const eager=priority===true||priority==='high'||priority==='low';
+    const eager=priority===true||priority==='high';
     img.alt='';img.loading=eager?'eager':'lazy';img.fetchPriority=priority===true||priority==='high'?'high':priority==='low'?'low':'auto';img.decoding='async';img.dataset.btFullSrc=full;
-    const finish=(state='settled')=>{imageLoadStates.delete(full);imageLoadStates.set(full,state);while(imageLoadStates.size>1024)imageLoadStates.delete(imageLoadStates.keys().next().value);box.classList.remove('is-image-loading');box.classList.add('is-image-loaded');img.classList.remove('is-loading','is-preview','is-promoting');img.classList.add('is-loaded');};
-    if(!settled){
-      let degraded=rendered===full;
-      img.addEventListener('load',()=>finish('loaded'),{once:true});
-      // A CDN node that rejects the size/format variant must not cost a card:
-      // fall back to the URL the API returned, exactly once.
-      img.addEventListener('error',()=>{if(!degraded&&img.isConnected){degraded=true;img.src=full;return;}finish('failed');});
+    let srcset='';
+    if(!eager&&IMAGE_HOST.test(full)&&!/\s/.test(full)){
+      img.width=480;img.height=270;
+      img.sizes='auto, 480px';
+      srcset=`${sizedImage(full,224,126)} 224w, ${sizedImage(full,320,180)} 320w, ${rendered} 480w`;
     }
+    const finish=state=>{
+      imageLoadStates.delete(full);imageLoadStates.set(full,state);
+      while(imageLoadStates.size>1024)imageLoadStates.delete(imageLoadStates.keys().next().value);
+      const currentBox=img.parentElement||box;
+      currentBox.classList.remove('is-image-loading');currentBox.classList.add('is-image-loaded');
+      img.classList.remove('is-loading','is-preview','is-promoting');img.classList.add('is-loaded');
+    };
+    if(!settled)img.addEventListener('load',()=>finish('loaded'),{once:true});
+    let usingOriginal=rendered===full&&!srcset;
+    if(!settled||!usingOriginal)img.addEventListener('error',()=>{
+      if(!usingOriginal&&img.isConnected){
+        usingOriginal=true;
+        img.src=full;
+        img.removeAttribute('srcset');
+      }else if(!settled)finish('failed');
+    });
     box.classList.add('bt-thumb-progressive',settled?'is-image-loaded':'is-image-loading');
-    if(staging)img.__btDeferredSrc=rendered;else img.src=rendered;
+    if(staging)img.__btDeferredSrc={src:rendered,srcset};
+    else{if(srcset)img.srcset=srcset;img.src=rendered;}
     return img;
   }
-  function imageBox(item,callbacks={},size={w:672,h:378}){const box=e('div','bt-thumb');if(item.thumbnail){const img=progressiveImage(item.thumbnail,box,item.imagePriority,callbacks.staging===true,size);box.append(img,e('span','bt-thumb-progress-shimmer'));}else box.append(e('div','bt-thumb-placeholder','BiliTube'));if(item.duration)box.append(e('span','bt-duration',''+item.duration));return box;}
+  function imageBox(item,callbacks={}){const box=e('div','bt-thumb');if(item.thumbnail){const img=progressiveImage(item.thumbnail,box,item.imagePriority,callbacks.staging===true);box.append(img,e('span','bt-thumb-progress-shimmer'));}else box.append(e('div','bt-thumb-placeholder','BiliTube'));if(item.duration)box.append(e('span','bt-duration',''+item.duration));return box;}
   function bindLink(node,href,callbacks){if(!node||!href)return;node.href=href;}
   function watchLaterPlayHref(item){
     const bvid=String(item&&item.bvid||'').trim();
@@ -520,7 +535,7 @@
     const reused=reuseCard(className,item,callbacks);if(reused)return reused;
     const card=e('article',className),media=e('div','bt-card-media'),thumbLink=e('a','bt-thumb-link');
     bindLink(thumbLink,item.href,callbacks);
-    const thumb=imageBox(item,callbacks,{w:480,h:270});thumbLink.append(thumb);media.append(thumbLink);
+    const thumb=imageBox(item,callbacks);thumbLink.append(thumb);media.append(thumbLink);
     const quick=watchLaterQuick(item,callbacks);if(quick)media.append(quick);card.append(media);
     const row=e('div','bt-card-row'),avLink=e('a','bt-avatar-link');
     bindLink(avLink,item.authorHref||item.href,callbacks);avLink.append(avatar(item));
@@ -638,7 +653,7 @@
     details.append(menu);return details;
   }
   function createSearchRow(raw,callbacks={},index=8){
-    const item=withImagePriority(raw,index),className=`bt-search-row kind-${item.kind||'video'}`;const reused=reuseCard(className,item,callbacks);if(reused)return reused;const row=e('article',className);const media=e('div','bt-search-media');const a=e('a','bt-search-thumb');bindLink(a,item.href,callbacks);const thumb=imageBox(item,callbacks,{w:480,h:270});a.append(thumb);media.append(a);
+    const item=withImagePriority(raw,index),className=`bt-search-row kind-${item.kind||'video'}`;const reused=reuseCard(className,item,callbacks);if(reused)return reused;const row=e('article',className);const media=e('div','bt-search-media');const a=e('a','bt-search-thumb');bindLink(a,item.href,callbacks);const thumb=imageBox(item,callbacks);a.append(thumb);media.append(a);
     if(item.kind==='video'){const quick=watchLaterQuick(item,callbacks);if(quick)media.append(quick);}
     const info=e('div','bt-search-info');const title=e('a','bt-search-title',item.title);bindLink(title,item.href,callbacks);info.append(title);
     info.append(e('div','bt-card-meta'),e('a','bt-search-author'),e('p','bt-search-description'));row.append(media,info);
@@ -797,7 +812,7 @@
     const layout=e('div','bt-library-layout');
     const summary=e('section','bt-library-summary');const cover=e('div','bt-library-cover');if(videos[0]&&videos[0].thumbnail){const img=e('img','');img.src=sizedImage(videos[0].thumbnail,320,180);img.alt='';img.decoding='async';cover.append(img);}else cover.append(icon('later'));const detail=e('div','bt-library-summary-info');detail.append(e('h1','',T('watch_later_title','稍后再看')),e('p','',T('watch_later_summary',`${videos.length} 个视频 · 保留 B站观看进度`,[videos.length])));const play=navLink('https://www.bilibili.com/list/watchlater?bilitube_native=1', T('play_all','播放全部'),'later',callbacks,'bt-primary-button');if(videos.length)detail.append(play);summary.append(cover,detail);layout.append(summary);
     if(!videos.length){if(data.loading){layout.append(e('div','bt-loading-state',T('loading_watch_later','正在读取稍后再看…')));renderSkeletonLibraryList(layout,4);}else {const empty=e('div','bt-empty bt-empty-action');empty.append(e('p','',data.error||T('watch_later_empty','稍后再看列表为空')));if(!data.error){const discover=e('a','bt-text-button',T('discover_videos','去首页发现视频'));discover.href='https://www.bilibili.com/';empty.append(discover);}layout.append(empty);}outlet.append(layout);return;}
-    const list=e('section','bt-library-list');const priorityState={next:0};for(const [index,raw] of videos.entries()){const item=withImagePriority(raw,index,priorityState);const reused=reuseCard('bt-library-row',item,callbacks);if(reused){list.append(reused);continue;}const row=e('article','bt-library-row');const playHref=watchLaterPlayHref(item);const a=e('a','bt-library-thumb');bindLink(a,playHref,callbacks);const thumb=imageBox(item,callbacks,{w:480,h:270});if(item.progress>0){const p=e('div','bt-history-progress');const f=e('span');f.style.width=`${Math.round(item.progress*100)}%`;p.append(f);thumb.append(p);}a.append(thumb);const info=e('div','bt-library-info');const title=e('a','bt-history-title',item.title);bindLink(title,playHref,callbacks);info.append(title);if(item.author){const au=e('a','bt-card-author',item.author);bindLink(au,item.authorHref,callbacks);info.append(au);}if(item.meta)info.append(e('div','bt-card-meta',item.meta));const remove=e('button','bt-text-button bt-library-remove',T('remove','移除'));remove.type='button';remove.setAttribute('aria-label',T('remove_video_watchlater',`从稍后再看移除 ${item.title}`,[item.title]));remove.addEventListener('click',async()=>{if(remove.disabled||!callbacks.toggleWatchLater)return;remove.disabled=true;try{await callbacks.toggleWatchLater(item);}finally{remove.disabled=false;}});info.append(remove);row.append(a,info);markCard(row,item,a,callbacks);list.append(row);}layout.append(list);outlet.append(layout);
+    const list=e('section','bt-library-list');const priorityState={next:0};for(const [index,raw] of videos.entries()){const item=withImagePriority(raw,index,priorityState);const reused=reuseCard('bt-library-row',item,callbacks);if(reused){list.append(reused);continue;}const row=e('article','bt-library-row');const playHref=watchLaterPlayHref(item);const a=e('a','bt-library-thumb');bindLink(a,playHref,callbacks);const thumb=imageBox(item,callbacks);if(item.progress>0){const p=e('div','bt-history-progress');const f=e('span');f.style.width=`${Math.round(item.progress*100)}%`;p.append(f);thumb.append(p);}a.append(thumb);const info=e('div','bt-library-info');const title=e('a','bt-history-title',item.title);bindLink(title,playHref,callbacks);info.append(title);if(item.author){const au=e('a','bt-card-author',item.author);bindLink(au,item.authorHref,callbacks);info.append(au);}if(item.meta)info.append(e('div','bt-card-meta',item.meta));const remove=e('button','bt-text-button bt-library-remove',T('remove','移除'));remove.type='button';remove.setAttribute('aria-label',T('remove_video_watchlater',`从稍后再看移除 ${item.title}`,[item.title]));remove.addEventListener('click',async()=>{if(remove.disabled||!callbacks.toggleWatchLater)return;remove.disabled=true;try{await callbacks.toggleWatchLater(item);}finally{remove.disabled=false;}});info.append(remove);row.append(a,info);markCard(row,item,a,callbacks);list.append(row);}layout.append(list);outlet.append(layout);
   }
   function favoriteSearch(data,callbacks={}) {
     const form=e('form','bt-favorite-search');form.setAttribute('role','search');

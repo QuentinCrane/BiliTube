@@ -75,7 +75,9 @@
           else if(node.tagName==='INPUT'&&node.dataset.btPreserveDraft==='true'&&next.dataset.btPreserveDraft==='true'){
             // Keep an in-progress search and its focus when results arrive.
           }
-          else if((node.tagName==='BUTTON'||node.tagName==='INPUT')&&!(node.__btAction&&next.__btAction)){
+          else if(node.tagName==='IMG'&&next.__btDeferredSrc&&node.dataset.btFullSrc===next.dataset.btFullSrc){/* retain the selected image source */}
+          else if(next.__btDeferredSrc||(node.tagName==='BUTTON'||node.tagName==='INPUT')&&!(node.__btAction&&next.__btAction)){
+            // A new thumbnail needs the load and fallback handlers for its own URL.
             parent.replaceChild(next,node);used.delete(node);used.add(next);node=next;track(node);
           }else{
             if(next.__btAction)node.__btAction=next.__btAction;
@@ -83,9 +85,6 @@
             for(const attr of Array.from(next.attributes))if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
             children(node,next);node.__btCardSignature=next.__btCardSignature;node.__btMediaKey=next.__btMediaKey;node.__btCardItem=next.__btCardItem;
             if(node.__btPreviewHost&&!node.__btPreviewHost.isConnected&&next.__btPendingPreview){node.__btPendingPreview=next.__btPendingPreview;node.__btPreviewHost=next.__btPendingPreview.host;}
-            // A reused image must still pick up the staged deferred source,
-            // otherwise a thumbnail change would clear src and never restore it.
-            if(node.tagName==='IMG'&&next.__btDeferredSrc&&!node.__btDeferredSrc)node.__btDeferredSrc=next.__btDeferredSrc;
             track(node);
           }
         }else if(node.nodeType===1){children(node,node);}
@@ -97,7 +96,12 @@
     children(target,fresh);
     for(const node of removals)if(!used.has(node))node.remove();
     if(hooks&&typeof hooks.afterApply==='function')hooks.afterApply(target);
-    for(const img of deferredImgs){const src=img.__btDeferredSrc;delete img.__btDeferredSrc;img.src=src;}
+    for(const img of deferredImgs){
+      const {src,srcset}=img.__btDeferredSrc;
+      delete img.__btDeferredSrc;
+      if(srcset)img.srcset=srcset;
+      img.src=src;
+    }
     if(callbacks.bindPreview)for(const node of pendingPreviews){
       const pending=node.__btPendingPreview;if(!pending)continue;
       delete node.__btPendingPreview;callbacks.bindPreview(node,pending.item,pending.host);

@@ -28,12 +28,13 @@ const baseSend=chrome.runtime.sendMessage;
 chrome.runtime.sendMessage=(message,done)=>{
  const {type,params={}}=message;
  if(type==='search-suggest'){window.__suggestionReply=()=>done({ok:true,data:{code:0,data:{result:{tag:[{value:'相机摄影'},{value:'相机入门'}]}}}});return;}
- const handled=['home','home-sections','search','search-detail','watchlater','favorites','space-archives','dynamic'];
+ const handled=['home','home-sections','search','search-detail','watchlater','favorites','space-profile','space-archives','dynamic'];
  if(!handled.includes(type))return baseSend(message,done);
  window.__refreshRequests.push({type,params});
  let data={code:0,data:{}};const list=window.__empty?[]:videos(params.page||1);
  if(type==='home')data={code:0,data:{item:list.map(item=>({...item,duration:512,stat:{view:item.play},pubdate:Math.floor(Date.now()/1000)-3600}))}};
  if(type==='search')data={code:0,data:{numPages:4,result:list}};
+ if(type==='search'&&params.category==='user')data={code:0,data:{numPages:1,result:[{mid:556,uname:'ExtremelyLongChannelNameWithoutSpacesForNarrowWindowTestingAndVerification'}]}};
  if(type==='search-detail'){
   window.__detailActive++;window.__detailMax=Math.max(window.__detailMax,window.__detailActive);
   data={code:0,data:{owner:{mid:123,name:'作者',face:'https://fixture.invalid/avatar/0.svg'},stat:{view:23456},pubdate:Math.floor(Date.now()/1000)-3600,desc:'视频详情简介'}};
@@ -41,6 +42,7 @@ chrome.runtime.sendMessage=(message,done)=>{
  if(type==='home-sections')data={popular:{code:0,data:{list:videos(1)}}};
  if(type==='watchlater')data={code:0,data:{list:list.slice(0,5).map(item=>({...item,duration:512}))}};
  if(type==='favorites')data={mediaId:'42',page:params.page||1,hasMore:true,folders:{code:0,data:{list:[{id:42,title:'值得反复观看',media_count:58,cover:'https://fixture.invalid/cover/2.svg'},{id:43,title:'周末慢慢看',media_count:12}]}},resources:{code:0,data:{medias:list.map(item=>({...item,cover:item.pic,upper:{mid:123,name:item.author,face:item.owner.face},cnt_info:{play:item.play},duration:512}))}}};
+ if(type==='space-profile')data={code:0,data:{card:{mid:params.mid,name:'ExtremelyLongChannelNameWithoutSpacesForNarrowWindowTestingAndVerification'},space:{l_img:'https://fixture.invalid/cover/0.svg'}}};
  if(type==='space-archives')data={code:0,data:{page:{count:48},list:{vlist:list}}};
  if(type==='dynamic')data={code:0,data:{has_more:false,items:[
   ...list.slice(0,6).map((video,i)=>({
@@ -161,8 +163,17 @@ def main():
         page.set_viewport_size({'width':390,'height':844});page.evaluate('window.scrollTo(0,0)')
         page.wait_for_function('document.documentElement.scrollWidth<=innerWidth+1')
         page.locator('.bt-search-filter-toggle').click();expect(page.locator('.bt-search-native-filter')).to_be_visible()
+        expect(page.locator('.bt-refresh-button')).to_be_visible()
         screenshot('search-narrow-filters')
         check('Narrow search overrides the native minimum body width and keeps filters usable')
+
+        go('https://search.bilibili.com/upuser?keyword=fixture')
+        expect(page.locator('.bt-search-channel-name')).to_be_visible()
+        for width in (320, 900):
+            page.set_viewport_size({'width':width,'height':844})
+            page.wait_for_function('document.documentElement.scrollWidth<=innerWidth+1')
+            expect(page.locator('.bt-refresh-button')).to_be_visible()
+        check('Long channel names wrap in user search without hiding page actions')
         page.set_viewport_size({'width':1440,'height':1000})
 
         go('https://www.bilibili.com/list/watchlater')
@@ -192,6 +203,15 @@ def main():
         expect(page.locator('html')).to_have_attribute('data-bt-theme','dark');screenshot('home-dark')
 
         go('https://space.bilibili.com/123/favlist?fid=42');expect(page.locator('.bt-favorite-folder')).to_have_count(2);screenshot('favorites-light')
+        go('https://space.bilibili.com/123/upload')
+        expect(page.locator('.bt-channel-banner')).to_be_visible()
+        for width in (320, 900, 1120):
+            page.set_viewport_size({'width':width,'height':844})
+            page.wait_for_function('document.documentElement.scrollWidth<=innerWidth+1')
+            bounds=page.locator('.bt-channel-banner').bounding_box()
+            assert bounds['x']>=0 and bounds['x']+bounds['width']<=width, bounds
+        check('Channel banner and long name fit with the compact guide and the mobile drawer')
+        page.set_viewport_size({'width':1440,'height':1000})
         go('https://t.bilibili.com/');expect(page.locator('.bt-dynamic-card')).to_have_count(1)
         expect(page.locator('.bt-dynamic-video-grid .bt-video-card')).to_have_count(6)
         card=page.locator('.bt-dynamic-video-grid .bt-video-card').first

@@ -32,8 +32,9 @@ test('image hosts get one sized WebP variant and everything else is untouched', 
 test('the sized variant is the requested src while the original stays as the fallback', () => {
   const ui = read('src/core/ui.js');
   assert.match(ui, /img\.dataset\.btFullSrc=full/);
-  assert.match(ui, /img\.__btDeferredSrc=rendered/);
-  assert.match(ui, /degraded=true;img\.src=full;return;/, 'a rejected variant must fall back once');
+  assert.match(ui, /img\.__btDeferredSrc=\{src:rendered,srcset\}/);
+  assert.match(ui, /img\.sizes='auto, 480px'/);
+  assert.match(ui, /usingOriginal=true;\s*img\.src=full;\s*img\.removeAttribute\('srcset'\);/, 'a rejected variant must fall back to the original');
 });
 
 test('feed items carry the first page id when the payload provides it', () => {
