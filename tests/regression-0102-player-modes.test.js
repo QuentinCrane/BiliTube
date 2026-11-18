@@ -27,10 +27,11 @@ test('web fullscreen releases BiliTube region markers before native viewport own
   assert.match(watch, /const nativeMode = web \|\| wide;[\s\S]*if \(web\) clearMarkers\(\)/);
 });
 
-test('wide mode releases two-column geometry while mini keeps the normal Watch grid', () => {
+test('wide mode keeps the native sidebar available while mini keeps the normal Watch grid', () => {
   const css = read('src/styles/core.css');
   assert.match(css, /html\.bt-player-wide \.bt-watch-native-layout/);
-  assert.match(css, /\.bt-player-wide \.bt-native-watch-related[^}]*display:none!important/);
+  assert.match(css, /html\.bt-player-wide \.bt-native-watch-aside\{[^}]*width:min\(/);
+  assert.doesNotMatch(css, /\.bt-player-wide \.bt-native-watch-(?:aside|related)[^{]*\{[^}]*display:none!important/);
   assert.doesNotMatch(css, /html\.bt-player-mini \.bt-watch-native-layout/);
   assert.doesNotMatch(css, /\.bt-player-mini \.bt-native-watch-related[^}]*display:none!important/);
 });

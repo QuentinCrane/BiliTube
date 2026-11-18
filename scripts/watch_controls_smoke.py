@@ -1,4 +1,4 @@
-"""Exercise native-style Watch control hit testing and player-mode CSS isolation.
+"""Exercise Watch control layout, native player modes and toolbar hit testing.
 
 The default run is an offline BPX-shaped fixture. --live additionally checks a
 public Bilibili video with the unpacked extension in a temporary browser profile.
@@ -9,6 +9,7 @@ import argparse
 import json
 import os
 import tempfile
+from contextlib import ExitStack
 from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
@@ -20,13 +21,15 @@ BROWSER = os.environ.get('BROWSER_EXECUTABLE', r'C:\Program Files (x86)\Microsof
 FIXTURE = r'''<!doctype html><html class="bt-watch-decorated"><head><meta charset="utf-8">
 <style>
 body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
-.bpx-player-container{position:relative;width:min(calc(100vw - 400px),1100px);min-width:650px;height:390px;background:linear-gradient(145deg,#567080,#b3aaa0)}
+.bpx-player-container{position:relative;width:min(100%,1100px);height:390px;background:linear-gradient(145deg,#567080,#b3aaa0)}
 .bpx-player-control-wrap{position:absolute;bottom:0;left:0;right:0;color:white}
+.bpx-player-container[data-screen="mini"] .bpx-player-control-wrap{display:none}
 .bpx-player-control-top{height:16px;padding:0 12px}.bpx-player-progress-area{height:12px;cursor:pointer}
 .bpx-player-progress-schedule{background:#aaa}.bpx-player-progress-schedule-current{width:22%}
 .bpx-player-control-bottom{display:flex;justify-content:space-between;align-items:center;height:40px}
 .bpx-player-control-bottom-left,.bpx-player-control-bottom-right{display:flex;align-items:center}
 .bpx-player-ctrl-btn{position:relative;width:36px;height:36px;cursor:pointer;text-align:center;line-height:22px}
+.bpx-player-ctrl-btn[data-control-collapsed="true"]{display:none!important}
 .bpx-player-ctrl-btn-icon{width:24px;height:22px}
 .bpx-player-ctrl-quality-result-name,.bpx-player-ctrl-playbackrate-result{white-space:nowrap}
 .bpx-player-ctrl-eplist{visibility:hidden;width:0;padding:0}
@@ -38,7 +41,7 @@ body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
 .bpx-player-ctrl-quality-menu-wrap,.bpx-player-ctrl-setting-menu,.bpx-player-ctrl-subtitle-box{display:none;position:absolute;bottom:40px;left:0;padding:12px;background:#222;color:white}
 .is-open .bpx-player-ctrl-quality-menu-wrap,.is-open .bpx-player-ctrl-setting-menu,.is-open .bpx-player-ctrl-subtitle-box{display:block}
 </style><style>__CSS__</style></head><body>
-<div class="bpx-player-container" data-screen="normal"><div class="bpx-player-control-wrap">
+<div class="bpx-player-container" data-screen="normal" data-ctrl-hidden="false"><div class="bpx-player-control-wrap"><div class="bpx-player-control-entity">
  <div class="bpx-player-control-top"><div class="bpx-player-progress-area"><div class="bpx-player-progress-schedule"><div class="bpx-player-progress-schedule-current"></div></div></div></div>
  <div class="bpx-player-control-bottom"><div class="bpx-player-control-bottom-left">
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-prev" style="display:none" role="button">上一段</div>
@@ -54,7 +57,7 @@ body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-web" role="button"><div class="bpx-player-ctrl-btn-icon">▣</div></div>
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-full" role="button"><div class="bpx-player-ctrl-btn-icon">⛶</div></div>
  </div></div>
-</div></div>
+</div></div></div>
 <template id="fixture-subtitle"><div class="bpx-player-ctrl-btn bpx-player-ctrl-subtitle" role="button" tabindex="0">
   <div class="bpx-player-ctrl-subtitle-result-wrap"><div class="bpx-player-ctrl-subtitle-result">字幕</div><span class="bpx-common-svg-icon"><svg viewBox="0 0 14 12"><rect width="14" height="12"/></svg></span></div>
   <div class="bpx-player-ctrl-subtitle-box"><div class="bpx-player-ctrl-subtitle-menu bui-panel"><button type="button">中文字幕</button></div></div>
@@ -90,7 +93,7 @@ def offline(playwright, checks):
     eplist = page.locator('.bpx-player-ctrl-eplist')
     expect(prev).to_be_hidden()
     assert eplist.evaluate("el=>getComputedStyle(el).visibility==='hidden' && el.getBoundingClientRect().width===0")
-    assert left.evaluate("el=>getComputedStyle(el,'::before').backgroundColor!=='rgba(0, 0, 0, 0)'")
+    assert left.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
     assert page.locator('.bpx-player-ctrl-play').evaluate("el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'")
     page.evaluate('addOptionalControls()')
     subtitle=page.locator('.bpx-player-ctrl-subtitle')
@@ -116,7 +119,7 @@ def offline(playwright, checks):
         page.set_viewport_size({'width':width,'height':800})
         a, b = left.bounding_box(), right.bounding_box()
         assert a['x'] + a['width'] <= b['x'], (width, a, b)
-        assert right.evaluate("el=>getComputedStyle(el).borderRadius==='999px' && getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+        assert right.evaluate("el=>getComputedStyle(el).borderRadius==='12px' && getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
     page.locator('.bpx-player-ctrl-play').click()
     page.locator('.bpx-player-ctrl-volume').click()
     expect(page.locator('.bpx-player-ctrl-volume-icon')).to_be_hidden()
@@ -145,26 +148,143 @@ def offline(playwright, checks):
     page.set_viewport_size({'width':1600,'height':800})
     page.locator('.bpx-player-container').evaluate("el=>el.classList.add('bpx-player-pc-app')")
     assert eplist.evaluate("el=>getComputedStyle(el).visibility==='visible' && el.getBoundingClientRect().width===36")
-    for mode in ('bt-player-wide', 'bt-player-mini', 'bt-player-web-fullscreen', 'bt-player-browser-fullscreen'):
-        page.evaluate("mode=>document.documentElement.classList.add(mode)", mode)
-        assert right.evaluate("el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)'")
-        page.evaluate("mode=>document.documentElement.classList.remove(mode)", mode)
+    player = page.locator('.bpx-player-container')
+    for mode in ('wide', 'web', 'full'):
+        player.evaluate('(el, mode) => { el.dataset.screen = mode }', mode)
+        assert right.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+    player.evaluate("el=>{el.dataset.screen='mini'}")
+    expect(right).to_be_hidden()
     page.screenshot(path=str(OUTPUT/'fixture.png'))
-    checks.append('Offline desktop controls include dynamically added subtitles and unknown optional buttons; their content stays centered and native menus remain interactive')
+
+    page.reload()
+    page.set_content(FIXTURE.replace('__CSS__', css))
+    page.set_viewport_size({'width':960,'height':800})
+    page.evaluate('addOptionalControls()')
+    player.evaluate('''el=>{
+        el.style.width='450px';
+        el.querySelector('.bpx-player-control-entity').style.display='none';
+        for(const btn of el.querySelectorAll('.bpx-player-ctrl-quality,.bpx-player-ctrl-subtitle,.fixture-optional')) btn.dataset.controlCollapsed='true';
+    }''')
+    for control in ('play', 'quality', 'subtitle', 'setting', 'volume', 'wide', 'web', 'full'):
+        page.locator(f'.bpx-player-ctrl-{control}').click(trial=True)
+    expect(optional).to_be_hidden()
+    left_box, right_box = left.bounding_box(), right.bounding_box()
+    assert left_box['y'] + left_box['height'] <= right_box['y'], (left_box, right_box)
+    player.evaluate("el=>{el.dataset.ctrlHidden='true'}")
+    expect(right).to_be_hidden()
+    checks.append('Desktop alignment, native menus and mode styling, plus compact wrapping and native visibility')
     browser.close()
 
 
+def reveal_controls(page):
+    close_login = page.locator('.bili-mini-mask .bili-mini-close-icon').first
+    if close_login.is_visible():
+        close_login.click()
+        expect(page.locator('.bili-mini-mask')).to_be_hidden()
+    page.mouse.move(2, 2)
+    page.locator('.bpx-player-video-area').first.hover(position={'x':100,'y':32})
+    expect(page.locator('.bpx-player-control-bottom').first).to_be_visible()
+
+
+def compact_live(page, checks):
+    player = page.locator('.bpx-player-container').first
+    video_area = player.locator('.bpx-player-video-area').first
+    for width in (960, 768):
+        page.set_viewport_size({'width':width, 'height':844})
+        page.evaluate('window.scrollTo(0,0)')
+        reveal_controls(page)
+        for control in ('play','quality','playbackrate','subtitle','volume','setting','pip','wide','web','full'):
+            player.locator(f'.bpx-player-ctrl-{control}').first.click(trial=True)
+        reveal_controls(page)
+        progress = player.locator('.bpx-player-progress-area').first
+        rail = progress.bounding_box()
+        before = page.locator('video').first.evaluate('video=>video.currentTime')
+        progress.click(position={'x':rail['width'] * (0.25 if width == 960 else 0.5),'y':rail['height'] / 2})
+        page.wait_for_function('before=>Math.abs(document.querySelector("video").currentTime - before) > 10', arg=before)
+        player.locator('.bpx-player-ctrl-quality').first.hover()
+        quality = player.locator('.bpx-player-ctrl-quality-menu').first
+        expect(quality).to_be_visible()
+        frame, menu = video_area.bounding_box(), quality.bounding_box()
+        assert frame['x'] <= menu['x'] and menu['x'] + menu['width'] <= frame['x'] + frame['width'], (width, frame, menu)
+        assert frame['y'] <= menu['y'] and menu['y'] + menu['height'] <= frame['y'] + frame['height'], (width, frame, menu)
+        quality.locator('.bpx-player-ctrl-quality-menu-item').last.click(trial=True)
+
+        for button, mode in [('wide','wide'),('web','web'),('full','full')]:
+            page.bring_to_front()
+            reveal_controls(page)
+            control = player.locator(f'.bpx-player-ctrl-{button}').first
+            control.click()
+            expect(player).to_have_attribute('data-screen', mode)
+            if mode == 'full':
+                assert page.evaluate('!!document.fullscreenElement')
+            if mode in ('web','full'):
+                expect(page.locator('#bilitube-watch-layer')).to_be_hidden()
+                reveal_controls(page)
+                player.locator('.bpx-player-control-bottom-center .bpx-player-dm-switch').first.click(trial=True)
+            reveal_controls(page)
+            control.click()
+            expect(player).to_have_attribute('data-screen', 'normal')
+            expect(page.locator('#bilitube-watch-layer')).to_be_visible()
+        if width == 960:
+            reveal_controls(page)
+            page.screenshot(path=str(OUTPUT/'live-compact.png'))
+        page.evaluate('window.scrollTo(0, Math.max(innerHeight, 1000))')
+        expect(player).to_have_attribute('data-screen', 'mini')
+        box = player.bounding_box()
+        assert box['x'] >= 0 and box['x'] + box['width'] <= width, (width, box)
+        player.locator('.bpx-player-mini-close').click(trial=True)
+        page.evaluate('window.scrollTo(0,0)')
+        expect(player).to_have_attribute('data-screen', 'normal')
+    checks.append('768px and 960px PC windows: seek, native control menus, wide, web fullscreen, fullscreen and floating miniplayer. The PiP button remains clickable')
+
+
+def toolbar_live(page, checks):
+    toolbar = page.locator('#arc_toolbar_report')
+    login = page.locator('.bili-mini-mask')
+    for width in (1440, 768):
+        page.set_viewport_size({'width':width, 'height':900})
+        for action in ('like','coin','fav','triple'):
+            control = toolbar.locator(f'.video-{"like" if action == "triple" else action}').first
+            control.scroll_into_view_if_needed()
+            if action == 'triple':
+                control.hover()
+                page.mouse.down()
+                try:
+                    # A real press reaches Bilibili's hold action before mouseup.
+                    expect(login).to_be_visible(timeout=3500)
+                finally:
+                    page.mouse.up()
+            else:
+                control.click()
+                expect(login).to_be_visible()
+            close = login.locator('.bili-mini-close-icon')
+            close.click()
+            expect(login).to_be_hidden()
+        share = toolbar.locator('.video-share').first
+        share.hover()
+        popover = page.locator('.video-share-popover[aria-hidden="false"]').first
+        expect(popover).to_be_visible()
+        box = popover.bounding_box()
+        assert box['x'] >= 0 and box['x'] + box['width'] <= width, (width, box)
+        page.mouse.move(0, 0)
+        expect(popover).to_be_hidden()
+    checks.append('Real Bilibili toolbar at 1440px and 768px: short like, coin, favorite and held like reach the logged-out gate. Native share opens within the viewport')
+
+
 def live(playwright, checks):
-    with tempfile.TemporaryDirectory(prefix='bilitube-watch-controls-') as profile:
+    with tempfile.TemporaryDirectory(prefix='bilitube-watch-controls-') as profile, ExitStack() as cleanup:
         context = playwright.chromium.launch_persistent_context(
             profile, executable_path=BROWSER, headless=True, viewport={'width':1600,'height':1000},
             args=[f'--disable-extensions-except={ROOT}',f'--load-extension={ROOT}','--enable-extensions'],
             ignore_default_args=['--disable-extensions','--disable-component-extensions-with-background-pages'])
+        cleanup.callback(context.close)
         page = context.pages[0] if context.pages else context.new_page()
+        page.bring_to_front()
+        page.set_default_timeout(8000)
         page.goto('https://www.bilibili.com/video/BV1eKem6VErq',wait_until='domcontentloaded',timeout=30000)
         page.wait_for_selector('.bt-native-watch-player-host .bpx-player-control-bottom',timeout=30000)
         page.wait_for_function("document.querySelector('video') && document.querySelector('video').readyState >= 2",timeout=30000)
-        page.locator('.bpx-player-container').first.hover(position={'x':100,'y':100})
+        reveal_controls(page)
         page.wait_for_function("document.documentElement.classList.contains('bt-watch-ready')")
         video = page.locator('video').first
         play = page.locator('.bpx-player-ctrl-play').first
@@ -201,7 +321,7 @@ def live(playwright, checks):
           return {visible:s.display!=='none'&&s.visibility!=='hidden'&&a.height>0,difference:Math.abs((a.top+a.height/2)-(b.top+b.height/2))};
         }).filter(item=>item.visible)''')
         assert alignment and all(item['difference']<1.1 for item in alignment), alignment
-        assert page.locator('.bpx-player-control-bottom-left').first.evaluate("el=>getComputedStyle(el,'::before').backgroundColor!=='rgba(0, 0, 0, 0)'")
+        assert page.locator('.bpx-player-control-bottom-left').first.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
         toggle = page.locator('.bpx-player-ctrl-setting-loop input').first
         before = toggle.is_checked()
         page.locator('.bpx-player-ctrl-setting-loop .bui-switch-label').first.click()
@@ -215,10 +335,10 @@ def live(playwright, checks):
             assert positions['left']<=positions['right'], (width,positions)
         page.set_viewport_size({'width':1600,'height':1000})
         for button,mode in [('.bpx-player-ctrl-wide','bt-player-wide'),('.bpx-player-ctrl-web','bt-player-web-fullscreen')]:
-            page.locator('.bpx-player-container').first.hover(position={'x':100,'y':100})
+            reveal_controls(page)
             page.locator(button).first.click()
             page.wait_for_function('mode=>document.documentElement.classList.contains(mode)', arg=mode)
-            page.locator('.bpx-player-container').first.hover(position={'x':100,'y':100})
+            reveal_controls(page)
             page.locator(button).first.click()
             page.wait_for_function('mode=>!document.documentElement.classList.contains(mode)', arg=mode)
         checks.append('Public video in an isolated, logged-out browser: play/pause, volume, time entry, quality menu, settings switch, desktop sizing, wide and web fullscreen')
@@ -228,7 +348,7 @@ def live(playwright, checks):
         page.goto('https://www.bilibili.com/video/BV1NS4t6oEXQ/',wait_until='domcontentloaded',timeout=30000)
         page.wait_for_selector('.bpx-player-ctrl-subtitle-result-wrap',state='attached',timeout=30000)
         page.wait_for_function("document.documentElement.classList.contains('bt-watch-ready')")
-        page.locator('.bpx-player-container').first.hover(position={'x':100,'y':100})
+        reveal_controls(page)
         subtitle=page.locator('.bpx-player-ctrl-subtitle').first
         expect(subtitle).to_be_visible()
         for width in (1600,1100,950):
@@ -254,7 +374,10 @@ def live(playwright, checks):
         menu.get_by_text('字幕设置',exact=True).first.click()
         expect(menu.locator('.bui-panel-item-active .bpx-player-ctrl-subtitle-menu-right')).to_be_visible()
         checks.append('Actual subtitle control and every visible native control are centered at desktop widths; the native subtitle settings panel opens')
-        context.close()
+        page.reload(wait_until='domcontentloaded')
+        page.wait_for_function("document.querySelector('video')?.readyState >= 2",timeout=30000)
+        compact_live(page, checks)
+        toolbar_live(page, checks)
 
 
 def main():

@@ -48,12 +48,12 @@ test('Watch orders the native left column as player title author toolbar descrip
   assert.match(css, /\.bt-native-watch-related\{[^}]*width\s*:\s*100%!important/s);
 });
 
-test('native BPX controls are only visually compacted toward YouTube geometry', () => {
+test('native BPX controls can wrap and fit narrower players without proxy clicks', () => {
   const css = read('src/styles/core.css');
-  assert.match(css, /html\.bt-watch-decorated[^\n]*\.bpx-player-control-bottom/);
-  assert.match(css, /\.bpx-player-control-bottom\{[^}]*min-height\s*:\s*48px/s);
-  assert.match(css, /\.bpx-player-ctrl-btn\{[^}]*height\s*:\s*40px/s);
-  assert.match(css, /\.bpx-player-ctrl-btn:not\(\.bpx-player-ctrl-eplist\)\{[^}]*min-width\s*:\s*40px/s);
+  assert.match(css, /\.bt-watch-decorated[^\n]*\.bpx-player-control-bottom/);
+  assert.match(css, /\.bpx-player-control-bottom\{[^}]*flex-wrap:\s*wrap/s);
+  assert.match(css, /@container bt-player-controls/);
+  assert.match(css, /\[data-control-collapsed="true"\].*\{display:block!important\}/);
   assert.match(css, /\.bpx-player-progress[^\{]*\{[^}]*height\s*:\s*3px/s);
   assert.doesNotMatch(read('src/core/watch.js'), /\.click\(\)|dispatchEvent\s*\(/);
 });

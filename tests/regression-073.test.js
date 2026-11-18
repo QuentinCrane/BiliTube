@@ -60,7 +60,7 @@ test('watch CSS yields to native web fullscreen and wide modes', () => {
   assert.match(css, /html\.bt-player-web-fullscreen body/);
   assert.match(css, /html\.bt-player-web-fullscreen #bilitube-watch-layer/);
   assert.match(css, /html\.bt-player-wide \.bt-watch-native-layout/);
-  assert.match(css, /\.bt-player-wide \.bt-native-watch-related/);
+  assert.match(css, /\.bt-player-wide \.bt-native-watch-aside/);
   assert.match(css, /\.bt-watch-native-layout/);
 });
 

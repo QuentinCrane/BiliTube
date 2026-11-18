@@ -18,12 +18,12 @@ test('mini player state is tracked but never switches the Watch page to wide/sin
   assert.doesNotMatch(css, /\.bt-player-mini \.bt-native-watch-player-host[^{]*\{[^}]*width\s*:\s*100%/s);
 });
 
-test('YouTube-sized BPX control overrides do not apply to Bilibili mini player', () => {
+test('BPX control layout excludes the native mini player', () => {
   const css = read('src/styles/core.css');
-  const controlRules = css.match(/html\.bt-watch-decorated[^\n]*\.bpx-player-(?:control-bottom|ctrl-btn|progress[^\{]*)[^\n]*/g) || [];
+  const controlRules = css.match(/html:is\(\.bt-watch-decorated[^\n]*\.bpx-player-(?:control-bottom|ctrl-btn|progress)[^\n]*/g) || [];
   assert.ok(controlRules.length >= 4, 'expected ordinary Watch player control rules');
   for (const rule of controlRules) {
-    assert.match(rule, /:not\(\.bt-player-mini\)/, `mini exclusion missing from: ${rule}`);
+    assert.match(rule, /:not\(\[data-screen="mini"\]\)/, `mini exclusion missing from: ${rule}`);
   }
 });
 
