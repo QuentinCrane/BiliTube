@@ -54,36 +54,39 @@
 
 
 
-  function observeSpaceArchive(rawUrl, payload) {
-    try {
-      const url = new URL(String(rawUrl || ''), location.href);
-      if (url.pathname !== '/x/space/wbi/arc/search') return;
-      const mid = String(url.searchParams.get('mid') || '').replace(/\D/g, '');
-      if (mid && payload) post('space-archives', { mid, payload });
-    } catch {}
-  }
-  function nativeRequest(rawUrl){
+  function nativeRequest(rawUrl, href = location.href){
+    // Most page traffic is unrelated to feed reuse (media, metrics, assets).
+    if (typeof rawUrl !== 'string' || !/(?:^|\/)x\/(?:web-interface|space|polymer|v2)\//.test(rawUrl)) return null;
     try{
-      const url=new URL(String(rawUrl||''),location.href),p=url.searchParams,path=url.pathname;
+      const url=new URL(rawUrl,href),path=url.pathname;
       if(url.hostname!=='api.bilibili.com')return null;
+      const p=url.searchParams;
       if(/^\/x\/web-interface\/(?:wbi\/)?search\/(?:all(?:\/v2)?|type)$/.test(path)){
         const category=path.endsWith('/type')?({video:'video',bili_user:'user',media_bangumi:'bangumi',media_ft:'media'}[p.get('search_type')]):'all';
         if(!category)return null;
         return {type:'search',params:{keyword:p.get('keyword')||'',category,page:Number(p.get('page')||1),order:p.get('order')||'totalrank',duration:Number(p.get('duration')||0)}};
       }
       if(/^\/x\/web-interface\/(?:wbi\/)?index\/top\/feed\/rcmd$/.test(path))return {type:'home',params:{page:1}};
-      if(/^\/x\/space\/(?:wbi\/)?arc\/search$/.test(path))return {type:'space-archives',params:{mid:p.get('mid')||'',page:Number(p.get('pn')||1)}};
+      if(/^\/x\/space\/(?:wbi\/)?arc\/search$/.test(path))return {type:'space-archives',params:{mid:p.get('mid')||'',page:Number(p.get('pn')||1)},spaceArchive:path==='/x/space/wbi/arc/search'};
       if(path==='/x/polymer/web-dynamic/v1/feed/all')return {type:'dynamic',params:{offset:p.get('offset')||''}};
       if(/^\/x\/v2\/history\/toview(?:\/web)?$/.test(path))return {type:'watchlater',params:{page:1}};
     }catch{}
     return null;
   }
-  function observeNativeData(rawUrl,payload,href){
-    const request=nativeRequest(rawUrl);
-    if(!request||!payload||payload.code!==0||!payload.data)return;
-    const snapshot={...request,payload,href};const key=JSON.stringify([request.type,request.params,href]);
+  function saveNativeData(request,payload,href){
+    if(!request||!payload||payload.code!==0||!payload.data)return null;
+    const snapshot={type:request.type,params:request.params,payload,href};
+    const key=JSON.stringify([snapshot.type,snapshot.params,href]);
     nativeData.delete(key);nativeData.set(key,snapshot);while(nativeData.size>8)nativeData.delete(nativeData.keys().next().value);
-    post('native-data',snapshot);
+    return snapshot;
+  }
+  function publishNativeData(request,payload,href){
+    const snapshot=saveNativeData(request,payload,href);
+    if(snapshot)post('native-data',snapshot);
+    if(request.spaceArchive&&payload){
+      const mid=request.params.mid.replace(/\D/g,'');
+      if(mid)post('space-archives',{mid,payload});
+    }
   }
   function replayNativeData(){
     // SSR search data is already available when the content script boots.
@@ -97,7 +100,7 @@
           const query=new URLSearchParams({keyword:params.get('keyword')||params.get('search_query')||'',page:'1',order:params.get('order')||'totalrank',duration:params.get('duration')||'0'});
           if(type)query.set('search_type',type);
           const typed=data.result.some(item=>item&&item.result_type);
-          if(!type||!typed)observeNativeData(`https://api.bilibili.com/x/web-interface/search/${type?'type':'all/v2'}?${query}`,{code:0,data},location.href);
+          if(!type||!typed)saveNativeData(nativeRequest(`https://api.bilibili.com/x/web-interface/search/${type?'type':'all/v2'}?${query}`),{code:0,data},location.href);
         }
       }
     }catch{}
@@ -128,21 +131,19 @@
     const pages=[...document.querySelectorAll('.vui_pagenation--btn-num,.pagination .page-item')].map(node=>Number(node.textContent.trim())).filter(Number.isFinite);
     const numPages=Math.max(cards.length>=42?0:1,...pages);
     const data={numPages,result:path==='video'?cards:[{result_type:'video',data:cards}]};if(path==='video')query.set('search_type','video');
-    observeNativeData(`https://api.bilibili.com/x/web-interface/search/${path==='video'?'type':'all/v2'}?${query}`,{code:0,data},location.href);
+    saveNativeData(nativeRequest(`https://api.bilibili.com/x/web-interface/search/${path==='video'?'type':'all/v2'}?${query}`),{code:0,data},location.href);
   }
 
   function installNetworkObservation() {
     const nativeFetch = window.fetch;
     if (typeof nativeFetch === 'function') {
-      window.fetch = async function bilitubeCoreObservedFetch(...args) {
+      window.fetch = function bilitubeCoreObservedFetch(...args) {
         const input=args[0],raw=typeof input==='string'||input instanceof URL?String(input):input&&input.url;
-        const href=location.href,observed=nativeRequest(raw);
-        const response = await nativeFetch.apply(this, args);
-        try {
-          if(observed){
-            response.clone().json().then(payload=>{observeNativeData(raw,payload,href);if(observed.type==='space-archives')observeSpaceArchive(raw,payload);}).catch(()=>{});
-          }
-        } catch {}
+        const href=location.href,observed=nativeRequest(raw,href);
+        const response=nativeFetch.apply(this,args);
+        if(observed)response.then(result=>{
+          try{result.clone().json().then(payload=>publishNativeData(observed,payload,href)).catch(()=>{});}catch{}
+        },()=>{});
         return response;
       };
     }
@@ -150,19 +151,20 @@
     if (xhr && typeof xhr.open === 'function' && typeof xhr.send === 'function') {
       const open = xhr.open;
       const send = xhr.send;
+      const observedRequests = new WeakMap();
       xhr.open = function coreOpen(method, url, ...rest) {
-        this.__btCoreUrl = String(url || '');
-        this.__btCoreHref = location.href;
+        const href=location.href,request=nativeRequest(String(url||''),href);
+        if(request)observedRequests.set(this,{request,href});
+        else observedRequests.delete(this);
         return open.call(this, method, url, ...rest);
       };
       xhr.send = function coreSend(...args) {
-        const raw = this.__btCoreUrl || '';
-        const observed=nativeRequest(raw),href=this.__btCoreHref||location.href;
+        const observed=observedRequests.get(this);
         if (observed) {
           this.addEventListener('loadend', () => {
             try {
               const payload = this.responseType === 'json' ? this.response : JSON.parse(this.responseText || 'null');
-              observeNativeData(raw,payload,href);if(observed.type==='space-archives')observeSpaceArchive(raw,payload);
+              publishNativeData(observed.request,payload,observed.href);
             } catch {}
           }, { once: true });
         }

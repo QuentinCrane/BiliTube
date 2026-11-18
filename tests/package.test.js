@@ -18,6 +18,18 @@ test('manifest loads core modules in dependency order and main-world bridge', ()
   assert.ok(order.indexOf('src/page/preflight.js') < order.indexOf('src/core/app.js'));
 });
 
+test('content scripts are limited to hosts covered by the route policy', () => {
+  const {resolve} = require('../src/core/policy.js');
+  const manifest = JSON.parse(read('manifest.json'));
+  const supported = ['bilibili.com','www.bilibili.com','search.bilibili.com','space.bilibili.com',
+    't.bilibili.com','message.bilibili.com','live.bilibili.com','member.bilibili.com','account.bilibili.com'];
+  for (const script of manifest.content_scripts) {
+    assert.deepEqual(script.matches, supported.map(host => `*://${host}/*`));
+  }
+  for (const host of supported) assert.notEqual(resolve(new URL(`https://${host}/`)).strategy, 'passthrough');
+  assert.equal(resolve(new URL('https://passport.bilibili.com/login')).strategy, 'passthrough');
+});
+
 test('app guarantees passthrough cleanup and theme-only updates', () => {
   const src = read('src/core/app.js');
   assert.match(src, /strategy\s*===\s*['"]passthrough['"]/);

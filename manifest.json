@@ -35,8 +35,15 @@
   "content_scripts": [
     {
       "matches": [
-        "*://*.bilibili.com/*",
-        "*://bilibili.com/*"
+        "*://bilibili.com/*",
+        "*://www.bilibili.com/*",
+        "*://search.bilibili.com/*",
+        "*://space.bilibili.com/*",
+        "*://t.bilibili.com/*",
+        "*://message.bilibili.com/*",
+        "*://live.bilibili.com/*",
+        "*://member.bilibili.com/*",
+        "*://account.bilibili.com/*"
       ],
       "js": [
         "src/page/bridge.js"
@@ -46,8 +53,15 @@
     },
     {
       "matches": [
-        "*://*.bilibili.com/*",
-        "*://bilibili.com/*"
+        "*://bilibili.com/*",
+        "*://www.bilibili.com/*",
+        "*://search.bilibili.com/*",
+        "*://space.bilibili.com/*",
+        "*://t.bilibili.com/*",
+        "*://message.bilibili.com/*",
+        "*://live.bilibili.com/*",
+        "*://member.bilibili.com/*",
+        "*://account.bilibili.com/*"
       ],
       "css": [
         "src/styles/preflight.css",
