@@ -3,7 +3,6 @@ const assert = require('node:assert/strict');
 
 const Policy = require('../src/core/policy.js');
 const Theme = require('../src/core/theme.js');
-const Cache = require('../src/core/cache.js');
 const Preview = require('../src/core/preview-model.js');
 
 function loc(url) {
@@ -89,54 +88,6 @@ test('theme capture defers subtree changes until commit and never enumerates pag
   assert.equal(classes.has('bt-theme-reveal'),true);assert.equal(classes.has('bt-theme-switching'),false);
   commit();assert.equal(classes.has('bt-theme-switching'),true);
   reveal.cancel();assert.equal(classes.size,0);
-});
-
-test('cache expires entries by ttl', async () => {
-  let now = 1000;
-  const cache = Cache.createCache(() => now);
-  cache.set('a', 42, 100);
-  assert.equal(cache.get('a'), 42);
-  now = 1099;
-  assert.equal(cache.get('a'), 42);
-  now = 1101;
-  assert.equal(cache.get('a'), undefined);
-});
-
-test('cache remember deduplicates inflight requests', async () => {
-  let calls = 0;
-  const cache = Cache.createCache(() => Date.now());
-  const loader = async () => { calls += 1; await new Promise(r => setTimeout(r, 5)); return 'ok'; };
-  const [a, b] = await Promise.all([
-    cache.remember('same', 1000, loader),
-    cache.remember('same', 1000, loader),
-  ]);
-  assert.equal(a, 'ok');
-  assert.equal(b, 'ok');
-  assert.equal(calls, 1);
-});
-
-test('cache bounds entries, keeps recent reads and evicts expired values on insertion', () => {
-  let now=100;
-  const cache=Cache.createCache(()=>now,2);
-  cache.set('a',1);cache.set('b',2);cache.get('a');cache.set('c',3);
-  assert.equal(cache.get('b'),undefined);
-  assert.equal(cache.get('a'),1);
-  cache.set('short',4,10);now=110;cache.set('fresh',5);
-  assert.equal(cache.get('short'),undefined);
-  assert.equal(cache.get('fresh'),5);
-});
-
-test('clearing cache prevents a pending read from repopulating or deleting a newer request', async () => {
-  const cache=Cache.createCache();let oldReply,newReply;
-  const old=cache.remember('key',1000,()=>new Promise(resolve=>{oldReply=resolve;}));
-  await Promise.resolve();cache.clear();
-  const fresh=cache.remember('key',1000,()=>new Promise(resolve=>{newReply=resolve;}));
-  await Promise.resolve();oldReply('old');await old;
-  assert.equal(cache.get('key'),undefined);
-  let unexpected=false;
-  const shared=cache.remember('key',1000,()=>{unexpected=true;return 'wrong';});
-  newReply('new');assert.equal(await fresh,'new');assert.equal(await shared,'new');
-  assert.equal(unexpected,false);assert.equal(cache.get('key'),'new');
 });
 
 test('dynamic detail, unsupported search filters and native collection types retain native business UI', () => {

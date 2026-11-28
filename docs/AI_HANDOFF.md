@@ -13,12 +13,6 @@
 - Copyright attribution: `QuentinCrane`
 - Citation file: `CITATION.cff`
 
-## Recent commits
-
-- `8a55242` — keep loaded thumbnails stable across feed rerenders
-- `64a5feb` — add GitHub project documentation
-- `9d23860` — restore attribution-friendly MIT license and add citation metadata
-
 ## Product boundary
 
 BiliTube 是 Bilibili 的视觉和信息架构层。必须保留：
@@ -84,7 +78,7 @@ node scripts/verify.mjs
 git diff --check
 ```
 
-当前验证覆盖 315 项自动测试，以及临时未登录 Edge 配置中的首页进入播放页、相关推荐同页切换和公开收藏夹接口检索。稍后再看和收藏夹搜索另有隔离浏览器夹具。以下真实页面项目待登录态人工验收：
+已在未登录 Edge 中验证从首页进入播放页、相关推荐同页切换和公开收藏夹接口检索。稍后再看和收藏夹搜索另有隔离浏览器夹具。以下真实页面操作仍需登录态验收。
 
 1. 首页无限滚动时旧图片保持清晰；
 2. Watch 原生播放器、toolbar、评论和相关推荐；

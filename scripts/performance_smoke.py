@@ -56,10 +56,9 @@ def read_probe(page, label: str) -> None:
 def main() -> None:
     if not BROWSER.exists():
         raise SystemExit(f"Browser executable not found: {BROWSER}")
-    user_data_dir = tempfile.mkdtemp(prefix="bilitube-perf-")
-    with sync_playwright() as playwright:
+    with tempfile.TemporaryDirectory(prefix="bilitube-perf-") as profile, sync_playwright() as playwright:
         context = playwright.chromium.launch_persistent_context(
-            user_data_dir,
+            profile,
             executable_path=str(BROWSER),
             headless=False,
             ignore_default_args=["--disable-extensions", "--disable-component-extensions-with-background-pages"],
@@ -72,18 +71,20 @@ def main() -> None:
                 "--no-default-browser-check",
             ],
         )
-        page = context.pages[0] if context.pages else context.new_page()
-        for label, url in [
-            ('home','https://www.bilibili.com/'),
-            ('dynamic','https://t.bilibili.com/?bilitube_dynamic=videos'),
-            ('watch','https://www.bilibili.com/video/BV1eKem6VErq'),
-        ]:
-            goto(page, url)
-            start_probe(page)
-            if label == 'watch':
-                page.locator('.bpx-player-container, #bilibili-player, #bilibiliPlayer').first.hover()
-            read_probe(page, label)
-        context.close()
+        try:
+            page = context.pages[0] if context.pages else context.new_page()
+            for label, url in [
+                ('home','https://www.bilibili.com/'),
+                ('dynamic','https://t.bilibili.com/?bilitube_dynamic=videos'),
+                ('watch','https://www.bilibili.com/video/BV1eKem6VErq'),
+            ]:
+                goto(page, url)
+                start_probe(page)
+                if label == 'watch':
+                    page.locator('.bpx-player-container, #bilibili-player, #bilibiliPlayer').first.hover()
+                read_probe(page, label)
+        finally:
+            context.close()
 
 
 if __name__ == "__main__":
