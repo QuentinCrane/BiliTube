@@ -1,100 +1,42 @@
-# BiliTube Privacy Notes
+# BiliTube 隐私说明
 
-本文说明 BiliTube 在当前源码中的数据边界。BiliTube 是一个运行在用户浏览器中的本地视觉扩展，不是 Bilibili 官方客户端，也没有 BiliTube 自己的云端账户或同步服务。
+BiliTube 在浏览器中运行，设置和搜索历史保存在本地。扩展向 B 站及其 CDN 请求页面数据、图片和预览媒体；站内操作使用当前浏览器的 B 站会话。项目没有自有账号、数据服务器或遥测服务。
 
-## Short version
+## 扩展权限
 
-- 不创建 BiliTube 账号。
-- 不接入广告、订阅、遥测或自建统计服务。
-- 设置写入浏览器 `chrome.storage.local`。
-- 页面数据和播放预览请求发往 Bilibili 自己的域名。
-- BiliTube 不上传照片、视频或评论到自有服务器。
-- Bilibili 的账号、Cookie、接口和隐私政策仍然适用于 Bilibili 请求本身。
-
-## Permissions
-
-当前 `manifest.json` 声明：
-
-| Manifest 项 | 为什么需要 |
+| Manifest 权限 | 用途 |
 | --- | --- |
-| `storage` | 保存启用状态、主题、布局、预览、搜索等选项和本地搜索历史；监听设置变更并同步已打开页面 |
-| `*://*.bilibili.com/*` / `*://bilibili.com/*` | 在 Bilibili 主站、动态、Space 等页面注入内容脚本和样式 |
-| `*://api.bilibili.com/*` | 访问推荐、搜索、历史、动态、订阅、收藏夹、用户和播放器接口 |
-| `*://*.hdslb.com/*` | 加载 Bilibili 返回的图片等 CDN 资源 |
-| `*://*.bilivideo.com/*` | 支持 Bilibili 返回的媒体预览资源 |
+| `storage` | 保存设置、搜索历史和历史页布局选择，并将设置同步到当前浏览器已打开的页面 |
+| `*://*.bilibili.com/*`、`*://bilibili.com/*` | 在主站、搜索、动态、空间等站点载入布局和样式 |
+| `*://api.bilibili.com/*` | 读取推荐、搜索、订阅、动态、稍后再看、收藏夹及空间数据，获取视频预览地址 |
+| `*://*.hdslb.com/*` | 加载 B 站返回的图片 |
+| `*://*.bilivideo.com/*` | 加载 B 站返回的预览媒体 |
 
-扩展没有声明 `tabs`、`cookies`、`webRequest`、`scripting` 或下载权限。内容脚本的页面访问来自明确声明的 Bilibili host permission，而不是任意网站。
+注入页面的域名范围和请求权限见 [manifest.json](../manifest.json)。
 
-## Data flow
+## 数据存储
 
-```text
-Bilibili page
-  ├── current URL / visible native state
-  ├── page-owned login and video metadata
-  └── BiliTube content runtime
-          │ chrome.runtime.sendMessage
-          ▼
-      Manifest V3 service worker
-          │ credentials: include
-          ▼
-      Bilibili API / Bilibili media CDN
-```
+| 数据 | 存储位置与用途 |
+| --- | --- |
+| 外观、布局、侧栏、播放和搜索设置 | `chrome.storage.local`。同一浏览器中的设置页和标签页可以同步读取 |
+| 近期搜索 | 保存最多 20 条，写入扩展本地存储，并在当前 B 站域名的页面存储留有副本。可在搜索面板中单条删除或清空 |
+| 历史页视图选择 | 扩展本地存储记录用户是否主动使用过 B 站的历史页视图切换，以保留原生的网格或列表偏好 |
+| 接口响应、分页游标、稍后再看状态和预览地址 | 页面或扩展后台的临时内存，用于列表同步、请求复用和媒体预览 |
 
-`src/core/api-client.js` 将 API 请求发送给扩展 service worker。`src/background.js` 负责短期内存缓存、WBI 签名以及向 Bilibili 发送请求。关注、稍后再看和空间关系列表还可通过页面桥接访问 Bilibili 同站接口。
+历史记录的内容、搜索和管理由 B 站历史页提供。
 
-搜索结果缺少头像、简介或播放信息时，BiliTube 会在对应卡片接近可视区域时向 Bilibili 的视频详情接口请求补充信息；同时最多处理三个请求，并复用短期内存缓存。
+## 站内请求
 
-需要登录态的能力，例如历史、订阅、动态、稍后再看、收藏夹、关注和某些播放器接口，会受当前 Bilibili 登录状态、Cookie 策略、CSRF token 和接口权限影响。BiliTube 不绕过登录、验证码、付费或访问控制。
+推荐、动态、收藏夹、空间等业务数据由 B 站接口提供。视频卡接近可视区域时，可按需补充头像、简介和播放信息。播放预览使用 B 站返回的媒体地址。
 
-## Local storage and runtime memory
+关注和稍后再看等操作向 B 站发送请求，凭据由浏览器和 B 站会话提供。个人内容和写入操作受当前登录状态与账号权限影响。
 
-设置页使用 `chrome.storage.local` 保存一个 `bilitubeCoreSettings` 对象，内容包括：
+## 停用和恢复
 
-- 是否启用扩展；
-- 主题和毛玻璃/YouTube 风格；
-- 页面密度和动效强度；
-- 侧栏、订阅和首页 Shelf 开关；
-- Hover Preview 延迟和稍后再看按钮；
-- 卡片辅助信息、搜索建议、广告隐藏和评论装饰选项。
+- 在「设置 → 外观」关闭「启用 BiliTube」，可以恢复 B 站布局。
+- 在重绘页面点击「打开 B 站原页面」，或为目标 URL 添加 `bilitube_native=1`，可以只切回当前页面。
+- 扩展管理页可停用或移除扩展。已打开的 B 站页面可通过刷新恢复原布局。
 
-搜索框使用 `bilitube_search_history` 保存最多 20 条近期搜索。记录存于当前浏览器的扩展存储，并在当前 Bilibili 页面所属域的本地存储保留副本。搜索面板可单条删除或清空记录。
+## 反馈隐私问题
 
-历史记录页首次采用单列样式。用户主动使用 B 站的视图切换按钮后，`bilitube_history_view_chosen` 在扩展本地存储中记录这一选择，以保留 B 站自身的网格／列表视图偏好；其中不包含历史内容。
-
-请求缓存、当前用户、当前 feed、分页游标、稍后再看集合、预览 URL 和已完成的缩略图视觉状态都保存在当前扩展运行时的内存中。关闭页面、扩展 service worker 被回收或浏览器退出后，这些内存状态不应被视为持久数据。
-
-图片稳定性修复中的 `imageLoadStates` 只记录当前页面生命周期内某个图片 URL 是否已经完成加载或进入终态。它不会把图片文件复制到 BiliTube 目录，也不会把浏览历史写入 BiliTube 服务器。
-
-## What BiliTube does not collect
-
-按当前源码，BiliTube 没有：
-
-- BiliTube 自有用户系统；
-- 远程数据库或用户画像；
-- 页面浏览遥测、崩溃上报或广告统计；
-- 将 Cookie、账号信息、评论内容或观看记录上传到项目维护者的服务；
-- 读取无关网站的页面内容。
-
-浏览器、Bilibili 页面本身、Bilibili API、CDN 和用户安装的其他扩展可能有各自的数据处理行为；这些不应被归因于 BiliTube 自己的服务。
-
-## Third-party content and CDN
-
-推荐卡、头像、封面和预览可能直接使用 Bilibili 返回的 URL。浏览器访问这些资源时，网络请求会到达相应的 Bilibili/CDN 域名。BiliTube 不保证这些 URL 长期有效，也不缓存一份项目自己的媒体副本。
-
-如果维护者在 README 中加入截图，应去除账号头像、私密动态、Cookie、个人推荐内容和其他敏感信息。真实封面、头像和视频仍可能受版权或站点规则约束。
-
-## Disable and restore
-
-用户可以通过以下方式停止 BiliTube 的页面接管：
-
-1. 在扩展设置中关闭“启用 BiliTube”。
-2. 在目标 Bilibili URL 上增加 `bilitube_native=1`。
-3. 在浏览器扩展管理页停用或移除扩展。
-
-关闭或停用后，BiliTube 会移除自己的样式、Shell、observer 和页面状态；Bilibili 页面是否需要刷新才能重新建立原生布局，取决于当前 SPA 页面状态。
-
-## Reporting a privacy concern
-
-不要在公开 Issue 中粘贴 Cookie、完整请求头、个人 API 响应、私信、历史记录或带账号信息的截图。请按照 [`SECURITY.md`](../SECURITY.md) 的安全报告方式联系维护者，并只提供复现所需的最小脱敏材料。
-
-本文描述的是当前仓库源码和 `manifest.json`，不构成 Bilibili 官方隐私政策，也不替代浏览器或 Bilibili 的法律文件。
+按 [安全报告指南](../SECURITY.md) 提交复现步骤，公开反馈请使用脱敏的截图、地址和日志。

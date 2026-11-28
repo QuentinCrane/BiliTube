@@ -1,6 +1,6 @@
 # BiliTube Maintainer Handoff
 
-这份文档给下一位维护者或 AI 助手使用。它只记录可以公开的仓库上下文，不包含登录态、Cookie、个人路径日志或真实账号数据。
+维护 BiliTube 时，从运行时模块、验证命令和公开文档入口开始。
 
 ## Current project
 
@@ -78,13 +78,7 @@ node scripts/verify.mjs
 git diff --check
 ```
 
-已在未登录 Edge 中验证从首页进入播放页、相关推荐同页切换和公开收藏夹接口检索。稍后再看和收藏夹搜索另有隔离浏览器夹具。以下真实页面操作仍需登录态验收。
-
-1. 首页无限滚动时旧图片保持清晰；
-2. Watch 原生播放器、toolbar、评论和相关推荐；
-3. 搜索、动态、收藏夹和频道分页；
-4. 宽屏、网页全屏、浏览器真全屏和 mini-player；
-5. 扩展关闭以及 `bilitube_native=1` 的恢复。
+当前源码通过 362 项 Node.js 回归和 Manifest 校验。隔离浏览器覆盖列表及设置同步，已记录的公开页面验收覆盖导航、搜索、播放模式、合集和封面预览。登录后的实际写入、触屏与显示帧率按 [页面验收矩阵](../PAGE_AUDIT.md) 记录。
 
 ## Public docs and screenshots
 
@@ -95,13 +89,13 @@ git diff --check
 - `docs/TESTING.md`：测试层级与人工验收；
 - `docs/PRIVACY.md`：权限和数据边界；
 - `docs/GITHUB_PUBLISHING.md`：公开仓库清单；
-- `docs/RELEASE_NOTES.md`：Release 文案草稿；
-- `docs/screenshots/`：当前四张页面截图和后续补图清单。
+- `docs/RELEASE_NOTES.md`：0.13.0 发布说明；
+- `docs/screenshots/`：README 宣传图、四张 Edge 实页截图和更新说明。
 
 ## Next recommended work
 
 1. 在真实浏览器中完成当前 `PAGE_AUDIT.md` 的实机验收。
-2. 维护现有四张公开截图与当前页面实现的一致性。
+2. 界面更新后复核 README 宣传图与截图。
 3. 将 Node 测试和 `scripts/verify.mjs` 接入 GitHub Actions。
 4. 公开仓库后检查 README 图片、CITATION.cff、LICENSE 和相对链接。
 5. Bilibili DOM/API 变化时，先补脱敏 fixture 和回归测试，再修改运行时。

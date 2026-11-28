@@ -4,7 +4,7 @@
 
 ## Design principles
 
-### Visual layer, not a second Bilibili
+### Presentation and ownership
 
 BiliTube owns the outer shell, page composition, theme tokens, card presentation and a small number of convenience actions. Bilibili continues to own the player, comments, native toolbar, business popovers and complex page data.
 
@@ -49,7 +49,7 @@ manifest.json
 
 background.js                       Manifest V3 service worker and Bilibili API calls
 options/options.html                settings surface
-options/options.js                  chrome.storage.local persistence
+options/options.js                  settings controls and change notifications
 ```
 
 ## Load and mount lifecycle
@@ -57,8 +57,8 @@ options/options.js                  chrome.storage.local persistence
 1. `bridge.js` is injected in the MAIN world at `document_start` so it can observe Bilibili's route changes and native page state without replacing business handlers.
 2. `preflight.js` applies the earliest safe Watch geometry for ordinary video pages. The page does not wait for the full core runtime before reserving the final two-column shape.
 3. The core modules are loaded in `manifest.json` dependency order.
-4. `policy.resolve(location)` returns a route and one of `replace`, `decorate`, `adapt` or `passthrough`.
-5. `app.js` increments a route generation, aborts the previous lifecycle, applies the theme, mounts the selected strategy and starts the relevant Bilibili requests.
+4. Preflight and runtime use `policy.resolve(location)` for `replace`, `decorate`, `adapt` and `passthrough`. Startup shares the first settings read.
+5. `app.js` increments the route generation, aborts the previous lifecycle, applies the theme and mounts the chosen strategy. Replacement views can consume an in-flight request as soon as the document body exists.
 6. A `replace` page uses `shell.ensure()` once and renders its route into the persistent outlet. `decorate` and `adapt` keep the native page in place and add only the required outer layer.
 7. Navigation and settings changes repeat the lifecycle. Late API responses are ignored when their generation, URL or request sequence no longer matches the active page.
 
@@ -90,7 +90,7 @@ Bilibili API endpoints
 background response -> Data.normalize* -> app state -> UI renderer
 ```
 
-The service worker handles normal API calls. Page-origin requests support following and Watch Later when credentials fail and preserve native access results for Space follower and following lists. Worker and page fetches use deadlines. WBI-capable requests prefer the signed endpoint and use the legacy endpoint where available. Short-lived responses share in-memory cache entries.
+The service worker handles Bilibili API calls, short-lived in-memory caching and serialized settings patches. Page-origin requests support following and Watch Later when credentials fail and preserve native access results for Space follower and following lists. Worker and page fetches use deadlines. WBI-capable requests prefer the signed endpoint and use the legacy endpoint where available.
 
 The content runtime treats normalized data as the UI contract. Renderers should not reach into raw Bilibili response shapes or assume that one API field is always present.
 
@@ -133,19 +133,13 @@ Rules that keep the layer safe:
 
 `core/player-ambient.js` can place a pointer-transparent canvas behind the native video to fill aspect-ratio margins. It removes the canvas when disabled or unavailable; the original video and controls remain owned by Bilibili.
 
-The following are deliberately outside BiliTube ownership:
-
-- Bilibili player element and player controls.
-- Bilibili title/business information that owns its own events.
-- `#arc_toolbar_report` / native toolbar and its popovers.
-- Bilibili description and comment rendering. The optional comment setting adds scoped styles to open comment shadow roots.
-- Native related-video cards and their anchor elements.
+Bilibili owns the player, title, native toolbar (`#arc_toolbar_report`), description, comments and recommendation links. The comment option applies scoped styling to open comment shadow roots. `core/native-overlay.js` detects visible full-viewport native image viewers and lets them cover the fixed header on video and dynamic detail pages.
 
 The CSS may change order, width, gap, radius and typography at the outer layout level. It must not use `display: contents` on the core left/right layout boxes, move native nodes to synthetic slots, or synthesize click/pointer events for native actions.
 
 ## Infinite loading and thumbnail stability
 
-The current feed architecture keeps normalized items in arrays and re-renders the route when a page arrives. This makes the renderer simple, but it means image DOM nodes can be recreated. The progressive image pipeline in `core/ui.js` therefore has a runtime-only `imageLoadStates` map keyed by the full thumbnail URL.
+Feeds keep normalized items in route state. A compatible pagination update builds only new cards. Keyed reconciliation reuses existing cards and media on same-page refreshes. When a render needs a new image element, `core/ui.js` restores its settled state from the runtime `imageLoadStates` map.
 
 ```text
 new thumbnail URL
@@ -159,7 +153,7 @@ same URL during a later feed render
   -> no visible blur reset
 ```
 
-This map is intentionally not persisted. It is a visual continuity guard for the current page lifecycle, not a replacement for the browser HTTP cache or a media download store.
+The map lives for the current page and records the URL’s visual loading state. Chrome and Edge continue to manage image caching.
 
 The same path also protects against two related races:
 
@@ -175,11 +169,11 @@ There is at most one active Hover Preview session. `core/preview.js` owns:
 - delayed media lookup;
 - one active video layer;
 - IntersectionObserver offscreen tracking;
-- seek rail events;
+- seek rail pointer and keyboard input;
 - pause, source cleanup and DOM removal;
 - unbinding when a card or route disappears.
 
-Normal thumbnail links remain clickable because the preview layer only accepts pointer input on the seek rail. The poster stays visible until the video begins playing. The worker prefers a silent AVC video source and supplies a mirror when available. Watch recommendations use the same preview when Bilibili's own preview has yet to start.
+Normal thumbnail links remain clickable because the preview layer only accepts pointer input on the seek rail. The poster stays visible through the first video frame. Preview reads share in-flight requests and cache by video and part IDs. The worker prefers silent AVC and supplies a backup source when available. Watch recommendations use the same preview before the native preview starts.
 
 ## Message boundaries
 

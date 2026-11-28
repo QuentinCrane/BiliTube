@@ -1,6 +1,6 @@
 # BiliTube Build and Release Guide
 
-BiliTube 当前是“源码即扩展”的项目：没有 npm 构建产物，也没有必须执行的 bundler。开发和发布的核心动作是校验源码，然后把包含 `manifest.json` 的目录作为未打包扩展加载。
+BiliTube 的源码目录可直接加载为 Manifest V3 扩展。开发时先校验源码，再用 Chrome 或 Edge 加载包含 `manifest.json` 的目录。
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Set-Location BiliTube
 1. 打开 `chrome://extensions` 或 `edge://extensions`。
 2. 开启右上角“开发者模式”。
 3. 选择“加载已解压的扩展”。
-4. 选择仓库根目录，而不是 `src`、`assets` 或 `output` 子目录。
+4. 选择包含 `manifest.json` 的仓库根目录。
 5. 打开 Bilibili 首页，搜索页和一个普通 `/video/BV...` 页面。
 
 Manifest 入口和资源关系由 [`scripts/verify.mjs`](../scripts/verify.mjs) 检查。扩展使用 `document_start` 内容脚本，因此更新本地文件或重新加载扩展后，最好关闭并重新打开已经存在的 Bilibili 标签页。
@@ -87,24 +87,27 @@ node scripts/verify.mjs
 2. `node --test tests/*.test.js` 通过。
 3. `node scripts/verify.mjs` 通过。
 4. `git diff --check` 没有空白错误。
-5. 手动验收中所有“实机”项目有记录；未验证项目不要写成“已支持”。
-6. README、CHANGELOG、LICENSE、CITATION.cff、隐私说明和截图与当前源码一致。
-7. 压缩包中包含 `manifest.json`、`_locales/`、`src/`、`assets/` 和运行所需文件，不包含 `output/`、`.playwright-cli/`、测试缓存、个人配置或登录信息。
+5. 在页面验收矩阵记录浏览器、登录状态、已执行的动作和结果。
+6. 核对 README、CHANGELOG、LICENSE、CITATION.cff、隐私说明和展示图与当前版本一致。
+7. 按下方清单打包扩展文件和许可证，保留仓库中的文档链接供用户查阅。
 8. 解压发布包到全新目录后，再走一遍“加载已解压的扩展”流程。
 
-## Suggested packaging on Windows
+## Windows 打包
 
-下面的示例只复制当前仓库的发布所需目录。执行前请把版本号替换成 `manifest.json` 中的实际值，并确认目标目录是专门的发布目录：
+从仓库根目录执行。命令读取 Manifest 版本，将扩展文件和许可证打入 ZIP。README 和开发文档可在 GitHub 仓库中查阅。
 
 ```powershell
-$release = Join-Path (Get-Location) 'release\BiliTube-v0.13.0'
-New-Item -ItemType Directory -Force -Path $release | Out-Null
-Copy-Item manifest.json,LICENSE,README.md,CHANGELOG.md,PAGE_AUDIT.md -Destination $release
-Copy-Item _locales,assets,src -Destination $release -Recurse
-Compress-Archive -Path (Join-Path $release '*') -DestinationPath (Join-Path (Split-Path $release) 'BiliTube-v0.13.0.zip') -Force
+$version = (Get-Content -Raw -LiteralPath 'manifest.json' | ConvertFrom-Json).version
+$package = "BiliTube-v$version"
+$release = Join-Path (Get-Location) 'release'
+New-Item -ItemType Directory -Path $release -Force | Out-Null
+$stage = Join-Path $release $package
+New-Item -ItemType Directory -Path $stage -ErrorAction Stop | Out-Null
+Copy-Item -LiteralPath 'manifest.json','LICENSE','_locales','assets','src' -Destination $stage -Recurse -ErrorAction Stop
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath (Join-Path $release "$package.zip") -ErrorAction Stop
 ```
 
-这是一个可读的发布示例，不是仓库的构建脚本；如果项目以后增加正式 release 脚本，应让脚本复用同一份清单并加入独立的干净目录验证。
+解压后根目录包含 `manifest.json`，可以直接选为浏览器扩展目录。[发布指南](GITHUB_PUBLISHING.md)
 
 ## Troubleshooting
 

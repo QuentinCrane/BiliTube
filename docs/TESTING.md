@@ -10,7 +10,7 @@
 | Node 回归 | `node --test tests/*.test.js` | 数据归一化、UI 契约、异步竞态、observer 生命周期和页面边界 |
 | 扩展加载 | Chrome/Edge“加载已解压的扩展” | 当前目录可以作为 Manifest V3 扩展启动 |
 | 真实页面 | 登录态或未登录态的当前 Bilibili 页面 | 真实点击、导航、播放、评论、分页和视觉状态 |
-| 截图 | `docs/screenshots/` | 记录截图时的页面构图和内容状态 |
+| 视觉展示 | `docs/screenshots/` | 用 Edge 实拍展示当前页面布局 |
 
 每条结论都应对应相应的证据级别。Node 测试记录源码合同和状态行为；生产页面的交互结论附浏览器版本、登录状态、页面和操作记录。
 
@@ -46,7 +46,7 @@ python scripts/ui_preview.py --tag after
 python scripts/ui_preview.py --tag after-dark --theme dark
 ```
 
-`ui_preview.py` 会把确定性的 SVG 封面、固定数据和一个离线夹具页写入 `output/ui-preview/<tag>/`，用于同一版本前后对比；`--demo` 参数可以生成带“打乱顺序 / 追加 / 切换主题 / 动效强度”按钮的手动演示页。两者都不访问 Bilibili，也不代表登录态下的接口兼容性。
+`ui_preview.py` 会把确定性的 SVG 封面、固定数据和一个离线夹具页写入 `output/ui-preview/<tag>/`，用于同一版本前后对比。在浏览器打开生成的 `fixture.html?scenario=home&demo=1`，可操作打乱顺序、追加、主题与动效。
 
 当前仓库不需要 `npm install`，也没有 `package.json`。测试使用 Node.js 内置 test runner，扩展运行时使用浏览器提供的 Chrome API。
 
@@ -211,14 +211,7 @@ Limitations: 未验证项目
 
 ## Screenshot evidence
 
-当前公开素材在 [`docs/screenshots/`](screenshots/README.md)：
-
-- `home.png`：首页；
-- `dynamic.png`：动态；
-- `watch.png`：普通视频播放；
-- `search.png`：搜索结果。
-
-这些图片记录页面构图。交互、性能和复现步骤分别记录在对应的自动测试与浏览器验收证据中。
+[公开图片清单](screenshots/README.md) 包含 README 宣传图和 Edge 中 BiliTube 0.13.0 的四张页面截图。页面交互和性能结果见本指南的对应脚本，以及 [页面验收矩阵](../PAGE_AUDIT.md)。
 
 普通视频页的播放器留白填充可运行 `python scripts/player_ambient_smoke.py`：隔离 Edge 夹具覆盖竖屏和超宽画面、视频帧与背景颜色跟随、原生控件命中、暂停与恢复、滚出视野、设置同步、帧不可绘制时的回退、无视频帧回调的兼容路径、视频替换和网页全屏。脚本需要 Python 的 Playwright 与 Pillow，截图写入 `output/player-ambient/`；真实页面的播放器兼容性仍需单独检查。
 
