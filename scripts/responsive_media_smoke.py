@@ -20,10 +20,88 @@ RENDER = r"""() => {
   }));
   const shell = BiliTubeShell.createController(document);
   const data = {href, route:'home', category:'all', videos, hasMore:false};
-  shell.ensure(data,{});
+  shell.ensure(data,{toggleSidebar:()=>shell.toggleSidebar()});
   shell.render('home',data);
   window.fixture = {shell,data};
 }"""
+
+
+def expect_home_blocks(page, columns, counts):
+    page.wait_for_function("""({columns, counts}) => {
+      const grids = [...document.querySelectorAll('#bilitube-outlet > .bt-home-grid')];
+      return grids.length === counts.length && grids.every((grid, index) =>
+        grid.childElementCount === counts[index] && getComputedStyle(grid).gridTemplateColumns.split(' ').length === columns);
+    }""", arg={'columns': columns, 'counts': counts})
+
+
+def check_home_shelves(page):
+    page.set_viewport_size({'width': 1780, 'height': 1000})
+    page.evaluate("""() => {
+      const {shell, data} = fixture;
+      shell.setCollapsed(false, {instant:true});
+      fixture.withShelves = {...data, hasMore:true, shelves:[
+        {title:'Following', items:data.videos.slice(0, 12)},
+        {title:'Popular', items:data.videos.slice(12, 24)},
+      ]};
+      shell.render('home', fixture.withShelves);
+    }""")
+    expect_home_blocks(page, 3, [9, 9, 12])
+    cover = page.locator('.bt-home-grid .bt-thumb').first.bounding_box()
+    shelf_cover = page.locator('.bt-home-shelf-row .bt-thumb').first.bounding_box()
+    assert cover['width'] >= 470 and abs(cover['width'] - shelf_cover['width']) < 1, (cover, shelf_cover)
+    page.evaluate("""() => {
+      fixture.card = document.querySelector('.bt-home-grid').children[8];
+      fixture.cover = fixture.card.querySelector('img');
+      fixture.card.querySelector('.bt-card-title').focus({preventScroll:true});
+    }""")
+    for width, columns, counts in [(1200, 2, [8, 8, 14]), (390, 1, [8, 8, 14]), (1366, 2, [8, 8, 14])]:
+        page.set_viewport_size({'width': width, 'height': 1000})
+        expect_home_blocks(page, columns, counts)
+        assert page.evaluate("""() => {
+          const cards = [...document.querySelectorAll('.bt-home-grid > article')];
+          return cards.length === fixture.data.videos.length && cards[8] === fixture.card &&
+            fixture.card.querySelector('img') === fixture.cover && fixture.card.contains(document.activeElement) &&
+            cards.every((card, index) => card.__btCardKey === fixture.data.videos[index].bvid);
+        }"""), (width, counts)
+    page.evaluate("fixture.shell.setCollapsed(true, {instant:true})")
+    expect_home_blocks(page, 3, [9, 9, 12])
+
+    # If there is no tail yet, pagination must still place the remainder below the shelves.
+    page.evaluate("""() => {
+      fixture.shell.render('home', {...fixture.withShelves, videos:fixture.data.videos.slice(0, 9)});
+      fixture.shell.setLoading();
+    }""")
+    expect_home_blocks(page, 3, [9])
+    page.set_viewport_size({'width': 1000, 'height': 1000})
+    expect_home_blocks(page, 2, [8, 1])
+    assert page.locator('[data-bt-feed]').get_attribute('data-bt-loading') == 'true'
+    page.set_viewport_size({'width': 1366, 'height': 1000})
+    expect_home_blocks(page, 3, [9])
+    page.evaluate("""fixture.shell.render('home', {
+      ...fixture.withShelves, videos:fixture.data.videos.slice(0, 11), append:true,
+    })""")
+    expect_home_blocks(page, 3, [9, 2])
+    assert page.locator('#bilitube-outlet > .bt-home-shelf + .bt-home-grid').count() == 1
+    page.evaluate("fixture.shell.render('home', {...fixture.withShelves, append:true})")
+    expect_home_blocks(page, 3, [9, 9, 12])
+    page.evaluate("fixture.shell.render('home', {...fixture.withShelves, shelves:[]})")
+    expect_home_blocks(page, 3, [30])
+
+
+def check_drawer_resize(page):
+    page.set_viewport_size({'width': 1000, 'height': 850})
+    menu = page.locator('.bt-topbar-left button').first
+    menu.click()
+    drawer = page.locator('.bt-sidebar-drawer-backdrop')
+    assert drawer.get_attribute('aria-hidden') == 'false'
+    page.set_viewport_size({'width': 1366, 'height': 850})
+    page.wait_for_function("document.querySelector('.bt-sidebar-drawer-backdrop').getAttribute('aria-hidden') === 'true'")
+    assert menu.evaluate('button => button === document.activeElement')
+    sidebar = page.locator('.bt-body > .bt-sidebar')
+    assert sidebar.is_visible()
+    was_collapsed = sidebar.evaluate("node => node.classList.contains('is-collapsed')")
+    menu.click()
+    assert sidebar.evaluate("node => node.classList.contains('is-collapsed')") != was_collapsed
 
 
 def main() -> None:
@@ -76,6 +154,7 @@ def main() -> None:
                 }""")
                 result['collapsedColumns'] = page.locator('.bt-video-grid').first.evaluate("grid=>getComputedStyle(grid).gridTemplateColumns.split(' ').length")
                 result['sameImage'] = image.evaluate('img=>img===initialImage')
+                result['collapsedWidth'] = image.evaluate('img=>img.clientWidth')
                 page.evaluate("""() => {
                   const {shell,data}=fixture;
                   const videos=data.videos.map((item,i)=>i===4?{...item,thumbnail:'https://i0.hdslb.com/fixture/new-cover.jpg'}:item);
@@ -92,13 +171,18 @@ def main() -> None:
                 result['fallback'] = image.evaluate('img=>({url:img.currentSrc, loaded:img.naturalWidth>0, settled:img.parentElement.classList.contains("is-image-loaded")})')
                 result['fallbackRequests'] = [path for path in requests if 'new-cover' in path]
                 if not args.measure_only:
-                    assert result['collapsedColumns'] > result['columns'], result
+                    assert result['collapsedColumns'] == result['columns'] == 3, result
+                    assert result['collapsedWidth'] > initial['width'], result
                     assert result['sameImage'], result
                     assert result['fallback']['url'].endswith('/new-cover.jpg'), result
                     assert result['fallback']['loaded'] and result['fallback']['settled'], result
                     assert len(result['fallbackRequests']) == 2, result
+                    check_home_shelves(page)
+                    result['homeShelfReflow'] = True
+                    check_drawer_resize(page)
+                    result['drawerClosesOnWideLayout'] = True
             if not args.measure_only:
-                expected = 480 if scale == 2 else 320
+                expected = 320 if width == 320 else 960 if scale == 2 else 480
                 assert f'@{expected}w_' in initial['url'], result
                 assert metrics['eager'] == 4 and metrics['overflow'] <= 1, result
             results.append(result)

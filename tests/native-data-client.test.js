@@ -3,16 +3,38 @@ const assert=require('node:assert/strict');
 const fs=require('node:fs');
 const vm=require('node:vm');
 
-function harness(){
-  const timers=new Map(),sent=[];let next=0,listener;
-  const context=vm.createContext({URL,URLSearchParams,location:new URL('https://search.bilibili.com/all?keyword=demo'),BiliTubePolicy:require('../src/core/policy'),setTimeout:(fn,ms)=>{timers.set(++next,{fn,ms});return next},clearTimeout:id=>timers.delete(id),addEventListener:(type,fn)=>{if(type==='message')listener=fn},chrome:{runtime:{sendMessage:(message,reply)=>sent.push({message,reply})}}});
+function harness(href='https://search.bilibili.com/all?keyword=demo',readyState='complete'){
+  const timers=new Map(),sent=[],posted=[];let next=0,listener;
+  const context=vm.createContext({URL,URLSearchParams,location:new URL(href),BiliTubePolicy:require('../src/core/policy'),setTimeout:(fn,ms)=>{timers.set(++next,{fn,ms});return next},clearTimeout:id=>timers.delete(id),addEventListener:(type,fn)=>{if(type==='message')listener=fn},chrome:{runtime:{sendMessage:(message,reply)=>sent.push({message,reply})}}});
   context.window=context;
+  context.document={readyState};
+  context.postMessage=message=>posted.push(message);
   vm.runInContext(fs.readFileSync(require.resolve('../src/core/api-client.js'),'utf8'),context);
-  return {api:context.BiliTubeApiClient,sent,timers,
+  return {api:context.BiliTubeApiClient,sent,timers,posted,
     tick(ms){for(const [id,timer] of [...timers])if(timer.ms===ms){timers.delete(id);timer.fn();}},
-    deliver(snapshot){context.snapshot=snapshot;context.listener=listener;vm.runInContext("listener({source:window,data:{source:'bilitube-bridge-core',type:'native-data',payload:snapshot}})",context);}};
+    deliver(payload,type='native-data'){context.payload=payload;context.type=type;context.listener=listener;vm.runInContext("listener({source:window,data:{source:'bilitube-bridge-core',type,payload}})",context);}};
 }
 const snapshot=(keyword='demo')=>({type:'search',href:'https://search.bilibili.com/all?keyword=demo&vt=42',params:{keyword,category:'all',page:1},payload:{code:0,data:{result:[],numPages:0}}});
+
+test('space lists consume the page bridge envelope and preserve its privacy response',async()=>{
+  const h=harness('https://space.bilibili.com/123/fans/fans');
+  const request=h.api.request('space-relations',{mid:'123',kind:'fans',page:1});
+  const payload={code:22118,message:'private'};
+  h.deliver({requestId:h.posted[0].requestId,payload},'space-relations-result');
+  assert.equal(await request,payload);
+  assert.equal(h.sent.length,0);assert.equal(h.timers.size,0);
+});
+
+test('space lists use a completed worker backup when the page transport fails',async()=>{
+  const h=harness('https://space.bilibili.com/123/fans/follow');
+  const request=h.api.request('space-relations',{mid:'123',kind:'following',page:1});
+  h.tick(700);
+  const payload={code:0,data:{list:[]}};
+  h.sent[0].reply({ok:true,data:payload});
+  h.deliver({requestId:h.posted[0].requestId,payload:{code:-1}},'space-relations-result');
+  assert.equal(await request,payload);
+  assert.equal(h.sent.length,1);assert.equal(h.timers.size,0);
+});
 
 test('the native page response paints without sending a duplicate extension request',async()=>{
   const h=harness();const pending=h.api.request('search',{keyword:'demo',category:'all',page:1,nativeFirst:true});
@@ -25,6 +47,49 @@ test('a late extension response cannot replace faster native results',async()=>{
   assert.equal(h.sent.length,1);assert.equal(h.sent[0].message.params.nativeFirst,undefined);
   h.deliver(snapshot());const result=await pending;h.sent[0].reply({ok:true,data:{code:0,data:{result:['late']}}});
   assert.deepEqual(result.data.result,[]);assert.equal(h.timers.size,0);
+});
+
+test('a worker error during parsing allows the embedded search results to win',async()=>{
+  const h=harness(undefined,'loading');
+  const pending=h.api.request('search',{keyword:'demo',category:'all',nativeFirst:true});
+  h.tick(250);
+  h.sent[0].reply({ok:true,data:{code:-412}});
+  const native=snapshot();
+  h.deliver(native);
+  assert.equal(await pending,native.payload);
+  assert.equal(h.timers.size,0);
+});
+
+test('a parsed homepage without embedded data starts one fallback and still accepts native data',async()=>{
+  const href='https://www.bilibili.com/';
+  const h=harness(href);
+  const pending=h.api.request('home',{page:1,nativeFirst:true});
+  h.deliver({href:href+'?bilitube_category=tech'},'native-home-missing');
+  assert.equal(h.sent.length,0);
+  h.deliver({href},'native-home-missing');
+  assert.equal(h.sent.length,1);
+  h.tick(250);h.deliver({href},'native-home-missing');
+  assert.equal(h.sent.length,1);
+  h.sent[0].reply({ok:true,data:{code:-1}});
+  const payload={code:0,data:{item:[{bvid:'BVtest',title:'Native recommendations'}]}};
+  h.deliver({type:'home',params:{page:1},href,payload});
+  assert.equal(await pending,payload);
+  assert.equal(h.timers.size,0);
+});
+
+test('home reads begun after parsing reuse known embedded data or start the fallback immediately',async()=>{
+  const href='https://www.bilibili.com/';
+  const h=harness(href);
+  h.deliver({href},'native-home-missing');
+  const pending=h.api.request('home',{page:1,nativeFirst:true});
+  assert.equal(h.sent.length,1);
+  const payload={code:0,data:{item:[{bvid:'BVtest',title:'Recommendations'}]}};
+  h.sent[0].reply({ok:true,data:payload});
+  assert.equal(await pending,payload);
+
+  h.deliver({type:'home',params:{page:1},href,payload});
+  assert.equal(await h.api.request('home',{page:1,nativeFirst:true}),payload);
+  assert.equal(h.sent.length,1);
 });
 
 test('a missing native response and hanging runtime request resolve within the read deadline',async()=>{
@@ -62,4 +127,14 @@ test('route cancellation ignores late read responses and does not cancel writes'
   assert.equal(await pending,null);assert.equal(h.timers.size,0);
   const write=h.api.request('watchlater-toggle',{bvid:'BVtest'},{signal:controller.signal});
   assert.equal(h.sent.length,2);h.sent[1].reply({ok:true,data:{code:0}});assert.equal((await write).code,0);
+});
+
+test('an unanswered write releases its caller and ignores a late reply', async () => {
+  const h = harness();
+  const pending = h.api.request('watchlater-toggle', {bvid:'BVtest'});
+  assert.equal(h.sent.length, 1);
+  h.tick(10000);
+  assert.equal(await pending, null);
+  h.sent[0].reply({ok:true,data:{code:0}});
+  assert.equal(h.timers.size, 0);
 });

@@ -10,16 +10,16 @@
   function absoluteUrl(value, base = 'https://www.bilibili.com/') {
     const raw = String(value || '').trim();
     if (!raw) return '';
-    if (raw.startsWith('//')) return `https:${raw}`;
     try {
       const url = new URL(raw, base);
-      if (url.protocol === 'http:' && /(?:^|\.)?(?:hdslb\.com|bilivideo\.com)$/i.test(url.hostname)) url.protocol = 'https:';
+      if (!['http:','https:'].includes(url.protocol)) return '';
+      if (url.protocol === 'http:' && /(?:^|\.)(?:hdslb\.com|bilivideo\.com)$/i.test(url.hostname)) url.protocol = 'https:';
       return url.href;
-    } catch { return raw; }
+    } catch { return ''; }
   }
   function mediaUrl(value) {
-    const url = absoluteUrl(value);
-    return url.replace(/^http:(?=\/\/[^/]*(?:hdslb\.com|bilivideo\.com))/i, 'https:');
+    if (/^(?:data:image\/|blob:)/i.test(String(value || ''))) return String(value);
+    return absoluteUrl(value);
   }
   // 中文按「万 / 亿」缩写；其他语言交给 Intl 的紧凑式（12K / 1.2M / 3B）。
   // 若沿用 10000 的除数再配 K 后缀，12,345 会显示成错误的 1.2K。
@@ -57,6 +57,8 @@
     return String(Math.round(n));
   }
   function formatDuration(seconds) {
+    if(typeof seconds==='string' && /^\d+:[0-5]\d(?::[0-5]\d)?$/.test(seconds))return seconds;
+    if(!Number.isFinite(Number(seconds)))return '';
     const total = Math.max(0, Math.floor(Number(seconds) || 0));
     if (!total) return '';
     const h = Math.floor(total / 3600);
@@ -186,13 +188,42 @@
       return {
         kind: 'video', bvid, title,
         href: `https://www.bilibili.com/video/${bvid}`,
-        thumbnail: mediaUrl(item.pic), duration: String(item.length || item.duration || ''),
+        aid:Number(item.aid)||0, cid:Number(item.cid)||0,
+        thumbnail: mediaUrl(item.pic), duration: formatDuration(item.length || item.duration),
         author: String(profile.name || ''), avatar: mediaUrl(profile.avatar),
         authorHref: resolvedMid ? `https://space.bilibili.com/${resolvedMid}` : '',
         publishedAt: Number(item.created || 0),
         meta: [item.play != null ? `${compactNumber(item.play)}${T('views','播放')}` : '', formatRelativeTime(item.created, nowSeconds)].filter(Boolean).join(' · '),
       };
     }).filter(Boolean);
+  }
+  function normalizeSpaceRelations(payload, kind = 'following', page = 1) {
+    if (!payload || payload.code !== 0 || !payload.data) return null;
+    const data = payload.data;
+    const list = Array.isArray(data.list) ? data.list : [];
+    const seen = new Set();
+    const items = [];
+    for (const raw of list) {
+      const mid = String(raw && raw.mid || '').replace(/\D/g, '');
+      if (!mid || seen.has(mid)) continue;
+      seen.add(mid);
+      const name = stripHtml(raw.uname || raw.name || '');
+      items.push({
+        mid,
+        name: name || `UID ${mid}`,
+        avatar: mediaUrl(raw.face || raw.avatar || ''),
+        sign: stripHtml(raw.sign || ''),
+        href: `https://space.bilibili.com/${mid}`,
+        following: kind === 'following',
+      });
+    }
+    const parsedTotal = Number(data.total);
+    return {
+      kind: kind === 'fans' ? 'fans' : 'following',
+      page: Math.max(1, Number(page) || 1),
+      total: Number.isFinite(parsedTotal) && parsedTotal >= 0 ? parsedTotal : items.length,
+      items,
+    };
   }
   function normalizeSubscriptions(payload) {
     const items = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.items) ? payload.data.items : [];
@@ -236,12 +267,22 @@
         authorHref: mid ? `https://space.bilibili.com/${mid}` : '',
         time: publishedText,
         publishedAt,
-        text: String(dynamic.desc && dynamic.desc.text || opus && opus.summary && opus.summary.text || '').trim(),
+        text: [...new Set([opus?.title || major.article?.title, dynamic.desc?.text || opus?.summary?.text || major.article?.desc].filter(Boolean))].join('\n').trim(),
         images: [],
         video: null,
       };
       if (draw && Array.isArray(draw.items)) output.images = draw.items.map(x => mediaUrl(x && x.src)).filter(Boolean);
       if (opus && Array.isArray(opus.pics) && !output.images.length) output.images = opus.pics.map(x => mediaUrl(x && (x.url || x.src))).filter(Boolean);
+      const original = item?.orig;
+      if (original) {
+        const source = original.modules?.module_dynamic || {};
+        const id = String(original.id_str || original.id || '');
+        output.original = {
+          author:String(original.modules?.module_author?.name || '').trim(),
+          text:String(source.desc?.text || source.major?.archive?.title || source.major?.opus?.title || source.major?.opus?.summary?.text || source.major?.article?.title || '').trim(),
+          href:/^\d+$/.test(id) ? `https://t.bilibili.com/${id}` : '',
+        };
+      }
       if (archive && archive.bvid && archive.title) {
         const rawViews = archive.stat && (archive.stat.play ?? archive.stat.view);
         const views = rawViews == null ? '' : String(rawViews).trim();
@@ -250,13 +291,14 @@
           kind: 'video', bvid: String(archive.bvid), title: String(archive.title),
           href: `https://www.bilibili.com/video/${archive.bvid}`,
           dynamicHref: output.href,
-          thumbnail: mediaUrl(archive.cover), duration: formatDuration(archive.duration),
+          aid:Number(archive.aid)||0, cid:Number(archive.cid)||0,
+          thumbnail: mediaUrl(archive.cover), duration: formatDuration(archive.duration_text || archive.duration),
           author: output.author, avatar: output.avatar, authorHref: output.authorHref,
           publishedAt,
           meta: [viewText, publishedText].filter(Boolean).join(' · '),
         };
       }
-      return output.author || output.text || output.images.length || output.video ? output : null;
+      return output.author || output.text || output.images.length || output.video || output.original ? output : null;
     }).filter(Boolean);
   }
   function normalizeDynamicSubscriptions(items) {
@@ -303,10 +345,14 @@
   }
   function normalizeFavoriteFolders(payload) {
     const list = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.list) ? payload.data.list : [];
-    return list.map((item) => ({
-      id:String(item.id || item.media_id || ''), title:String(item.title || T('favorites_title','收藏夹')), count:Number(item.media_count || item.count || 0),
-      cover:mediaUrl(item.cover), href:item.id ? `https://space.bilibili.com/${item.mid || ''}/favlist?fid=${item.id}&ftype=create` : '',
-    })).filter(x => x.id);
+    return list.flatMap(item => {
+      const id = String(item?.id || item?.media_id || '');
+      if (!id) return [];
+      return [{
+        id, title:String(item.title || T('favorites_title','收藏夹')), count:Number(item.media_count || item.count || 0),
+        cover:mediaUrl(item.cover), href:item.mid ? `https://space.bilibili.com/${item.mid}/favlist?fid=${id}&ftype=create` : '',
+      }];
+    });
   }
   function normalizeFavoriteResources(payload, nowSeconds = Math.floor(Date.now() / 1000)) {
     const list = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.medias) ? payload.data.medias : [];
@@ -332,14 +378,18 @@
       const title = stripHtml(item && item.title);
       if (!bvid || !title) return null;
       const publishedAt = timestampSeconds(item.pubdate || item.pub_time || item.ctime);
+      const publishedText = formatRelativeTime(publishedAt, nowSeconds) || stripHtml(item.publishedText || item.pubstr);
+      const suppliedMeta = String(item.meta || '').trim();
+      const viewText = item.viewText || (item.play != null ? compactNumber(item.play) : '');
+      const meta = suppliedMeta || (viewText ? `${viewText}${T('views','播放')}` : '');
       return {
         kind:'video', bvid, aid:Number(item.aid || 0), cid:Number(item.cid) || 0, title,
         href:`https://www.bilibili.com/video/${bvid}`,
-        thumbnail:mediaUrl(item.pic), duration:String(item.duration || ''),
+        thumbnail:mediaUrl(item.pic), duration:formatDuration(item.duration) || String(item.duration || ''),
         author:stripHtml(item.author || item.up_name || ''), avatar:mediaUrl(item.upic || item.face || ''),
         authorHref:item.mid ? `https://space.bilibili.com/${item.mid}` : '',
-        publishedAt, description:stripHtml(item.description || item.desc || ''),
-        meta:String(item.meta || '').trim() || [item.viewText?`${item.viewText}${T('views','播放')}`:item.play != null ? `${compactNumber(item.play)}${T('views','播放')}` : '', formatRelativeTime(publishedAt, nowSeconds)||String(item.publishedText||'').trim()].filter(Boolean).join(' · '),
+        publishedAt, publishedText, description:stripHtml(item.description || item.desc || ''),
+        meta:[meta, publishedText && !meta.includes(publishedText) ? publishedText : ''].filter(Boolean).join(' · '),
       };
     }).filter(Boolean);
   }
@@ -347,11 +397,12 @@
     const item=payload&&payload.code===0&&payload.data;
     if(!item)return null;
     const owner=item.owner||{}, publishedAt=timestampSeconds(item.pubdate||item.ctime);
+    const publishedText=formatRelativeTime(publishedAt,nowSeconds);
     return {
       aid:Number(item.aid||0), cid:Number(item.cid || item.pages?.[0]?.cid) || 0, avatar:mediaUrl(owner.face),
       author:stripHtml(owner.name||''), authorHref:owner.mid?`https://space.bilibili.com/${owner.mid}`:'',
-      description:stripHtml(item.desc||''), publishedAt,
-      meta:[item.stat&&item.stat.view!=null?`${compactNumber(item.stat.view)}${T('views','播放')}`:'',formatRelativeTime(publishedAt,nowSeconds)].filter(Boolean).join(' · '),
+      description:stripHtml(item.desc||''), publishedAt, publishedText,
+      meta:[item.stat&&item.stat.view!=null?`${compactNumber(item.stat.view)}${T('views','播放')}`:'',publishedText].filter(Boolean).join(' · '),
     };
   }
   function normalizeSearchAll(payload, nowSeconds = Math.floor(Date.now() / 1000)) {
@@ -363,13 +414,13 @@
     const bangumiSection = byType('media_bangumi');
     const mediaSection = byType('media_ft');
     return {
-      videos: normalizeSearch(wrap(videoSection), nowSeconds),
-      users: normalizeSearchUsers(wrap(userSection)),
+      videos: normalizeSearch(videoSection ? wrap(videoSection) : payload, nowSeconds),
+      users: normalizeSearchUsers(wrap(userSection), {includeUploads:true, nowSeconds}),
       bangumi: normalizeSearchMedia(wrap(bangumiSection), 'bangumi', nowSeconds),
       media: normalizeSearchMedia(wrap(mediaSection), 'media', nowSeconds),
     };
   }
-  function normalizeSearchUsers(payload) {
+  function normalizeSearchUsers(payload, {includeUploads = false, nowSeconds} = {}) {
     const list = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.result) ? payload.data.result : [];
     return list.map((item) => {
       const mid = String(item && item.mid || '').replace(/\D/g, '');
@@ -377,7 +428,7 @@
       if (!mid || !name) return null;
       const fans = Number(item.fans || item.follower || item.followers || 0);
       const videos = Number(item.videos || item.video_num || item.archives || 0);
-      return {
+      const creator = {
         kind:'user', mid, name,
         href:`https://space.bilibili.com/${mid}`,
         avatar:mediaUrl(item.upic || item.face || item.avatar || ''),
@@ -386,13 +437,26 @@
         fans, videos,
         meta:[fans ? `${compactNumber(fans)}${T('fans','粉丝')}` : '', videos ? T('video_count',`${compactNumber(videos)}个视频`,[compactNumber(videos)]) : ''].filter(Boolean).join(' · '),
       };
+      if (includeUploads && Array.isArray(item.res)) {
+        const result = item.res.map(video => ({...video, mid, author:name, upic:creator.avatar}));
+        const uploads = normalizeSearch({code:0, data:{result}}, nowSeconds);
+        const seen = new Set();
+        creator.uploads = [];
+        for (const video of uploads.sort((a,b) => b.publishedAt - a.publishedAt)) {
+          if (seen.has(video.bvid)) continue;
+          seen.add(video.bvid);
+          creator.uploads.push(video);
+          if (creator.uploads.length === 2) break;
+        }
+      }
+      return creator;
     }).filter(Boolean);
   }
   function normalizeSearchMedia(payload, kind = 'bangumi', nowSeconds = Math.floor(Date.now() / 1000)) {
     const list = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.result) ? payload.data.result : [];
     return list.map((item) => {
       const mediaId = String(item && (item.media_id || item.season_id || item.id) || '').replace(/\D/g, '');
-      const seasonId = String(item && (item.season_id || item.media_id || item.id) || '').replace(/\D/g, '');
+      const seasonId = String(item && item.season_id || '').replace(/\D/g, '');
       const title = stripHtml(item && (item.title || item.org_title));
       if (!title || (!mediaId && !seasonId)) return null;
       const publishedAt = timestampSeconds(item.pubtime || item.pubdate || item.ctime);
@@ -512,8 +576,9 @@
       kind: 'video', bvid: String(item.bvid || ''), title: String(item.title).trim(),
       href: absoluteUrl(item.href), thumbnail: mediaUrl(item.thumbnail), duration: String(item.duration || ''),
       author: String(item.author || '').trim(), avatar: mediaUrl(item.avatar),
-      authorHref: absoluteUrl(item.authorHref), meta: String(item.meta || '').trim(), description:stripHtml(item.description||''),
+      authorHref: absoluteUrl(item.authorHref), meta: String(item.meta || '').trim(),
+      publishedText:String(item.publishedText || '').trim(), description:stripHtml(item.description||''),
     };
   }
-  return { absoluteUrl, mediaUrl, compactNumber, formatDuration, formatRelativeTime, stripHtml, homeCategoryKey, normalizeAccount, normalizeHome, normalizeHomeCategory, normalizeSpaceProfile, normalizeSpaceArchives, normalizeSubscriptions, normalizeDynamic, normalizeDynamicSubscriptions, normalizeWatchLater, normalizeFavoriteFolders, normalizeFavoriteResources, normalizeSearch, normalizeSearchDetail, normalizeSearchAll, normalizeSearchUsers, normalizeSearchMedia, normalizeSearchSuggestions, normalizeSearchDefaultWord, normalizeSearchTrending, normalizeLiveShelf, normalizeBangumiShelf, normalizePopularShelf, normalizeFollowedVideoShelf, normalizeSearchItem };
+  return { absoluteUrl, mediaUrl, compactNumber, formatDuration, formatRelativeTime, stripHtml, homeCategoryKey, normalizeAccount, normalizeHome, normalizeHomeCategory, normalizeSpaceProfile, normalizeSpaceArchives, normalizeSpaceRelations, normalizeSubscriptions, normalizeDynamic, normalizeDynamicSubscriptions, normalizeWatchLater, normalizeFavoriteFolders, normalizeFavoriteResources, normalizeSearch, normalizeSearchDetail, normalizeSearchAll, normalizeSearchUsers, normalizeSearchMedia, normalizeSearchSuggestions, normalizeSearchDefaultWord, normalizeSearchTrending, normalizeLiveShelf, normalizeBangumiShelf, normalizePopularShelf, normalizeFollowedVideoShelf, normalizeSearchItem };
 });

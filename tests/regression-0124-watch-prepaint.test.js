@@ -8,7 +8,7 @@ const read = p => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
 test('document-start preflight marks ordinary video pages before Watch runtime mount', () => {
   const preflight = read('src/page/preflight.js');
-  assert.match(preflight, /const\s+watch\s*=\s*[^;]*\^\\\/video\\\//);
+  assert.match(preflight, /const watch = route === 'watch'/);
   assert.match(preflight, /classList\.add\(['"]bilitube-watch-preflight['"]\)/);
   assert.match(preflight, /saved\.enabled\s*===\s*false[\s\S]*classList\.remove\(['"]bilitube-watch-preflight['"]\)/);
 });
@@ -40,6 +40,6 @@ test('Watch preflight executes before the heavier core modules at document_start
   const isolated = manifest.content_scripts.find(entry => Array.isArray(entry.js) && entry.js.includes('src/core/app.js'));
   assert.ok(isolated, 'isolated-world content script missing');
   assert.equal(isolated.run_at, 'document_start');
-  assert.ok(isolated.js.indexOf('src/page/preflight.js') < isolated.js.indexOf('src/core/policy.js'));
+  assert.ok(isolated.js.indexOf('src/core/policy.js') < isolated.js.indexOf('src/page/preflight.js'));
   assert.ok(isolated.js.indexOf('src/page/preflight.js') < isolated.js.indexOf('src/core/watch.js'));
 });

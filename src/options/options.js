@@ -1,32 +1,130 @@
 (() => {
   'use strict';
   const I18n = window.BiliTubeI18n;
+  const { e, sidebarGroups } = window.BiliTubeUI;
   const T = (key, fallback, substitutions) => I18n && typeof I18n.t === 'function' ? I18n.t(key, fallback, substitutions) : fallback;
   if (I18n && typeof I18n.apply === 'function') I18n.apply(document);
   const defaults = {
     enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true,
     homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true,
-    playerAmbient:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, searchSuggestions:true, hideAds:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
+    playerAmbient:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
   };
-  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','hoverPreviewDelay','watchLaterQuick','searchSuggestions','hideAds','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
-  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','watchLaterQuick','searchSuggestions','hideAds','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
+  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
+  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
+  const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
+  const sidebarPanel = document.getElementById('sidebarItems');
+  const sidebarFields = new Map();
+  const sidebarGroupFields = [];
+  const pendingWrites = new Map();
   const status = document.getElementById('status');
+  let statusTimer, sidebarWrites=0;
   function apply(settings) {
     for (const id of ids) {
       const node=document.getElementById(id); if(!node) continue;
-      if(checkboxIds.has(id)) node.checked=Boolean(settings[id]);
-      else node.value=String(settings[id] ?? defaults[id]);
+      const value = pendingWrites.get(id)?.[id] ?? settings[id];
+      if(checkboxIds.has(id)) node.checked=Boolean(value);
+      else {
+        node.value=String(value ?? defaults[id]);
+        if(node.selectedIndex===-1)node.value=String(defaults[id]);
+      }
     }
   }
-  function save() {
-    const settings={};
-    for(const id of ids){const node=document.getElementById(id);if(!node)continue;settings[id]=checkboxIds.has(id)?node.checked:(id==='hoverPreviewDelay'?Number(node.value):node.value);}
-    chrome.storage.local.set({ bilitubeCoreSettings: settings }, () => {
-      status.textContent = chrome.runtime.lastError ? T('settings_save_failed','保存失败') : T('settings_saved','已保存，已打开的 Bilibili 页面会同步更新');
-      setTimeout(() => { status.textContent = ''; }, 1800);
+  function showSaveStatus(failed=Boolean(chrome.runtime.lastError)) {
+    status.textContent = failed ? T('settings_save_failed','保存失败') : T('settings_saved','已保存，已打开的 Bilibili 页面会同步更新');
+    clearTimeout(statusTimer);
+    statusTimer=setTimeout(() => { status.textContent = ''; }, 1800);
+  }
+  function save(event) {
+    const node=event.currentTarget,id=node.id;
+    const value=checkboxIds.has(id)?node.checked:(id==='hoverPreviewDelay'?Number(node.value):node.value);
+    const patch = {[id]:value};
+    pendingWrites.set(id, patch);
+    const finish = failed => {
+      if(pendingWrites.get(id)===patch)pendingWrites.delete(id);
+      showSaveStatus(failed);
+      if(failed){
+        try {
+          chrome.storage.local.get('bilitubeCoreSettings',stored=>{
+            if(!chrome.runtime.lastError)apply({...defaults,...stored?.bilitubeCoreSettings});
+          });
+        } catch {}
+      }
+    };
+    try {
+      chrome.runtime.sendMessage({source:'bilitube-control',type:'update-settings',patch},reply=>{
+        finish(Boolean(chrome.runtime.lastError)||!reply?.ok);
+      });
+    } catch { finish(true); }
+  }
+  function updateSidebarGroupChecks() {
+    for(const {all,items} of sidebarGroupFields){
+      all.checked=items.every(item=>item.checked);
+      all.indeterminate=!all.checked&&items.some(item=>item.checked);
+    }
+  }
+  function applySidebar(value) {
+    const hidden=new Set(Array.isArray(value)?value:[]);
+    for(const [key,field] of sidebarFields)field.checked=!hidden.has(key);
+    updateSidebarGroupChecks();
+    sidebarPanel.disabled=false;
+  }
+  function saveSidebar() {
+    updateSidebarGroupChecks();
+    const hidden=[];
+    for(const [key,field] of sidebarFields)if(!field.checked)hidden.push(key);
+    sidebarWrites++;
+    chrome.storage.local.set({[SIDEBAR_CONTENT_KEY]:hidden},()=>{
+      sidebarWrites--;
+      const failed = Boolean(chrome.runtime.lastError);
+      showSaveStatus(failed);
+      if(failed && !sidebarWrites){
+        chrome.storage.local.get(SIDEBAR_CONTENT_KEY, stored => {
+          if(!sidebarWrites && !chrome.runtime.lastError)applySidebar(stored?.[SIDEBAR_CONTENT_KEY]);
+        });
+      }
     });
   }
-  chrome.storage.local.get(['bilitubeCoreSettings'], (result) => apply({ ...defaults, ...(result.bilitubeCoreSettings || {}) }));
+  function addSidebarGroup(group) {
+    const title=T(group.key,group.label);
+    const panel=e('details','sidebar-option-group');
+    panel.dataset.sidebarGroup=group.id;
+    panel.open=group.id==='primary'||group.id==='personal';
+    const list=e('div','sidebar-option-list');
+    list.setAttribute('role','group');
+    list.setAttribute('aria-label',title);
+    const all=e('input');all.type='checkbox';
+    const allLabel=e('label','sidebar-option sidebar-option-all');
+    allLabel.append(all,e('span','',T('sidebar_show_group','显示本组全部')));
+    list.append(allLabel);
+    const items=group.items.map(item=>{
+      const field=e('input');field.type='checkbox';field.dataset.sidebarItem=item.key;
+      const label=e('label','sidebar-option');
+      label.append(field,e('span','',T(item.key,item.label)));
+      list.append(label);
+      sidebarFields.set(item.key,field);
+      field.addEventListener('change',saveSidebar);
+      return field;
+    });
+    all.addEventListener('change',()=>{
+      for(const field of items)field.checked=all.checked;
+      saveSidebar();
+    });
+    sidebarGroupFields.push({all,items});
+    panel.append(e('summary','',title),list);
+    sidebarPanel.append(panel);
+  }
+  for(const group of sidebarGroups){
+    addSidebarGroup(group);
+    for(const item of group.items)if(item.items)addSidebarGroup(item);
+  }
+  chrome.storage.local.get(['bilitubeCoreSettings',SIDEBAR_CONTENT_KEY], (result={}) => {
+    apply({ ...defaults, ...(result.bilitubeCoreSettings || {}) });
+    applySidebar(result[SIDEBAR_CONTENT_KEY]);
+  });
+  chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area==='local'&&changes.bilitubeCoreSettings)apply({...defaults,...changes.bilitubeCoreSettings.newValue});
+    if(area==='local'&&changes[SIDEBAR_CONTENT_KEY]&&!sidebarWrites)applySidebar(changes[SIDEBAR_CONTENT_KEY].newValue);
+  });
   for (const id of ids) document.getElementById(id).addEventListener('change', save);
 
   const navLinks = Array.from(document.querySelectorAll('.settings-nav a[href^="#"]'));

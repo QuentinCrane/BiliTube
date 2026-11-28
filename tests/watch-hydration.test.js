@@ -39,3 +39,60 @@ test('MAIN-world bridge publishes hydration readiness once, across isolated-worl
   poll();assert.equal(messages.at(-1).payload.video.bvid,'BVnext');
   const afterVideo=messages.length;poll();assert.equal(messages.length,afterVideo);
 });
+
+test('Watch uses the latest theme while mounting and can recover after an unavailable video', () => {
+  for (const initialTimesOut of [false, true]) {
+    const timers = new Map();
+    const classes = new Set(['bilitube-watch-preflight']);
+    let next = 0;
+    let layoutReady = false;
+    const element = () => ({
+      isConnected:true, dataset:{}, children:[],
+      classList:{add(){}, remove(){}, contains:() => false},
+      append(...nodes){this.children.push(...nodes);},
+      remove(){this.isConnected=false;},
+      querySelector:() => null, querySelectorAll:() => [],
+      addEventListener(){}, removeEventListener(){},
+    });
+    const native = new Map(['.video-container-v1','.video-container-v1 > .left-container',
+      '.video-container-v1 > .right-container','#playerWrap','.video-info-container'].map(selector => [selector,element()]));
+    const doc = {
+      body:element(),
+      documentElement:{classList:{
+        add:(...values) => values.forEach(value => classes.add(value)),
+        remove:(...values) => values.forEach(value => classes.delete(value)),
+        toggle(){},
+      }},
+      querySelector:selector => layoutReady ? native.get(selector) || null : null,
+      querySelectorAll:() => [],
+      addEventListener(){}, removeEventListener(){},
+    };
+    const context = vm.createContext({
+      BiliTubeUI:{e:element,createTopbar:element},
+      setTimeout:fn => { timers.set(++next,fn); return next; },
+      clearTimeout:id => timers.delete(id),
+    });
+    vm.runInContext(fs.readFileSync(require.resolve('../src/core/watch.js'),'utf8'),context);
+    const watch = context.BiliTubeWatch.createDecorator(doc);
+    const runNext = () => {
+      const [id, fn] = timers.entries().next().value;
+      timers.delete(id);
+      fn();
+    };
+    assert.equal(watch.mount({bvid:'BVmissing'}, {}, 'light'), false);
+    if (initialTimesOut) {
+      for (let tries=0; timers.size && tries<30; tries++) runNext();
+      assert.equal(timers.size, 0);
+      assert.equal(classes.has('bilitube-watch-preflight'), false);
+    }
+    watch.updateTheme('dark');
+    layoutReady = true;
+    if (initialTimesOut) watch.updateContext({bvid:'BVavailable'});
+    else runNext();
+    assert.equal(doc.body.children.length,1);
+    assert.equal(doc.body.children[0].dataset.btTheme,'dark');
+    assert.equal(classes.has('bt-watch-ready'),true);
+    watch.destroy();
+    assert.equal(timers.size,0);
+  }
+});

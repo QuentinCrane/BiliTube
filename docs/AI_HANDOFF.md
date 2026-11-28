@@ -6,7 +6,7 @@
 
 - Project: BiliTube
 - Repository: `https://github.com/QuentinCrane/BiliTube`
-- Extension version: `0.12.6`
+- Extension version: `0.13.0`
 - Manifest: Manifest V3
 - Main branch: `main`
 - License: MIT
@@ -46,6 +46,7 @@ BiliTube 是 Bilibili 的视觉和信息架构层。必须保留：
 | `src/core/shell.js` | Header、Sidebar、route outlet |
 | `src/core/preview.js` | Hover Preview observer、media 和 seek rail |
 | `src/core/player-ambient.js` | 普通视频页的播放器留白模糊填充 |
+| `src/core/native-overlay.js` | 原生全屏层（评论图片灯箱等）检测，顶栏临时让位 |
 | `src/core/watch.js` | Native-first Watch 区域发现和装饰 |
 | `src/core/native-adapter.js` | 复杂页面的外层适配 |
 | `src/options/` | 设置页与 `chrome.storage.local` |

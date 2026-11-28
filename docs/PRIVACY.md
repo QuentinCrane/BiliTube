@@ -40,7 +40,7 @@ Bilibili page
       Bilibili API / Bilibili media CDN
 ```
 
-`src/core/api-client.js` 只向扩展 service worker 发消息。`src/background.js` 负责 Bilibili API、短期内存缓存、WBI 签名和必要的 POST 操作。BiliTube 没有把这些数据转发到第三方 BiliTube 服务的代码路径。
+`src/core/api-client.js` 将 API 请求发送给扩展 service worker。`src/background.js` 负责短期内存缓存、WBI 签名以及向 Bilibili 发送请求。关注、稍后再看和空间关系列表还可通过页面桥接访问 Bilibili 同站接口。
 
 搜索结果缺少头像、简介或播放信息时，BiliTube 会在对应卡片接近可视区域时向 Bilibili 的视频详情接口请求补充信息；同时最多处理三个请求，并复用短期内存缓存。
 
@@ -55,9 +55,9 @@ Bilibili page
 - 页面密度和动效强度；
 - 侧栏、订阅和首页 Shelf 开关；
 - Hover Preview 延迟和稍后再看按钮；
-- 卡片辅助信息、搜索建议和广告隐藏选项。
+- 卡片辅助信息、搜索建议、广告隐藏和评论装饰选项。
 
-搜索框的本地搜索历史保存在 `chrome.storage.local` 的 `bilitube_search_history`，用于在空搜索框聚焦时显示最近搜索。它只保存在当前浏览器的扩展存储中，不上传到 BiliTube 服务器，可在搜索面板中单条删除或清空。
+搜索框使用 `bilitube_search_history` 保存最多 20 条近期搜索。记录存于当前浏览器的扩展存储，并在当前 Bilibili 页面所属域的本地存储保留副本。搜索面板可单条删除或清空记录。
 
 历史记录页首次采用单列样式。用户主动使用 B 站的视图切换按钮后，`bilitube_history_view_chosen` 在扩展本地存储中记录这一选择，以保留 B 站自身的网格／列表视图偏好；其中不包含历史内容。
 

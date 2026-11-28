@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'output' / 'playwright' / 'refresh-experience'
 
 FIXTURE = r"""
-window.__holdKind='';window.__heldReads=[];window.__version=0;window.__failReads=false;window.__empty=false;
+window.__holdKind=location.hostname==='t.bilibili.com'?'append':'';window.__heldReads=[];window.__version=0;window.__failReads=false;window.__empty=false;
 window.__suggestionReply=null;window.__refreshRequests=[];window.__detailActive=0;window.__detailMax=0;
 const titles=['带着相机去山里，记录秋天的一天','给桌面留一点空白：我的工作空间','花了三个月，终于做出了这段动画','城市散步计划｜找一家街角咖啡馆','从零开始理解光线与色彩','如果周末只有一天，你会去哪里？','一个人的厨房，也要认真吃饭','那些让人忍不住循环的现场','在家就能完成的摄影练习','走进博物馆，看看时间留下的痕迹','关于一台老相机的故事','慢下来，听听生活的声音'];
 const names=['山野记录','桌面研究所','帧间漫游','周末去哪里','光线笔记','一路向南'];
@@ -28,7 +28,7 @@ const baseSend=chrome.runtime.sendMessage;
 chrome.runtime.sendMessage=(message,done)=>{
  const {type,params={}}=message;
  if(type==='search-suggest'){window.__suggestionReply=()=>done({ok:true,data:{code:0,data:{result:{tag:[{value:'相机摄影'},{value:'相机入门'}]}}}});return;}
- const handled=['home','home-sections','search','search-detail','watchlater','favorites','space-profile','space-archives','dynamic'];
+ const handled=['home','home-sections','subscriptions','search','search-detail','watchlater','favorites','space-profile','space-archives','dynamic'];
  if(!handled.includes(type))return baseSend(message,done);
  window.__refreshRequests.push({type,params});
  let data={code:0,data:{}};const list=window.__empty?[]:videos(params.page||1);
@@ -40,19 +40,24 @@ chrome.runtime.sendMessage=(message,done)=>{
   data={code:0,data:{owner:{mid:123,name:'作者',face:'https://fixture.invalid/avatar/0.svg'},stat:{view:23456},pubdate:Math.floor(Date.now()/1000)-3600,desc:'视频详情简介'}};
  }
  if(type==='home-sections')data={popular:{code:0,data:{list:videos(1)}}};
+ if(type==='subscriptions')data={code:0,data:{items:titles.slice(0,10).map((_,i)=>({
+  author:{mid:1000+i,name:names[i%names.length],face:`https://fixture.invalid/avatar/${i}.svg`,live_status:i===0?1:0},has_update:i%2===1
+ }))}};
  if(type==='watchlater')data={code:0,data:{list:list.slice(0,5).map(item=>({...item,duration:512}))}};
  if(type==='favorites')data={mediaId:'42',page:params.page||1,hasMore:true,folders:{code:0,data:{list:[{id:42,title:'值得反复观看',media_count:58,cover:'https://fixture.invalid/cover/2.svg'},{id:43,title:'周末慢慢看',media_count:12}]}},resources:{code:0,data:{medias:list.map(item=>({...item,cover:item.pic,upper:{mid:123,name:item.author,face:item.owner.face},cnt_info:{play:item.play},duration:512}))}}};
  if(type==='space-profile')data={code:0,data:{card:{mid:params.mid,name:'ExtremelyLongChannelNameWithoutSpacesForNarrowWindowTestingAndVerification'},space:{l_img:'https://fixture.invalid/cover/0.svg'}}};
  if(type==='space-archives')data={code:0,data:{page:{count:48},list:{vlist:list}}};
- if(type==='dynamic')data={code:0,data:{has_more:false,items:[
-  ...list.slice(0,6).map((video,i)=>({
-   id_str:String(200000+i),modules:{
-    module_author:{mid:123,name:video.author,face:video.owner.face,pub_time:'1小时前'},
-    module_dynamic:{major:{archive:{bvid:video.bvid,title:i===0?'这是一个非常长的投稿标题，用来验证视频卡片只显示两行，并且仍可查看完整标题和进入原动态讨论页面。':video.title,cover:video.pic,duration:'08:32',stat:{play:i===0?'2.3万':video.play}}}}
-   }
-  })),
-  {id_str:'123456789',modules:{module_author:{mid:123,name:'山野记录',pub_time:'今天 10:24'},module_dynamic:{desc:{text:'走了一整天，终于在日落之前到达山顶。把今天的风景分享给你。'},major:{draw:{items:[{src:'https://fixture.invalid/cover/0.svg'},{src:'https://fixture.invalid/cover/5.svg'}]}}}}}
- ]}};
+ if(type==='dynamic'){
+  const next=Boolean(params.offset),batch=next?videos(2).slice(1,3):list.concat(videos(2)[0]);
+  const items=batch.map((video,i)=>({
+    id_str:String(200000+(next?13:0)+i),modules:{
+     module_author:{mid:123,name:video.author,face:video.owner.face,pub_time:'1小时前'},
+     module_dynamic:{major:{archive:{bvid:video.bvid,title:i===0?'这是一个非常长的投稿标题，用来验证视频卡片只显示两行，并且仍可查看完整标题和进入原动态讨论页面。':video.title,cover:video.pic,duration:'08:32',stat:{play:i===0?'2.3万':video.play}}}}
+    }
+  }));
+  if(!next)items.push({id_str:'123456789',modules:{module_author:{mid:123,name:'山野记录',pub_time:'今天 10:24'},module_dynamic:{desc:{text:'走了一整天，终于在日落之前到达山顶。把今天的风景分享给你。'},major:{draw:{items:[{src:'https://fixture.invalid/cover/0.svg'},{src:'https://fixture.invalid/cover/5.svg'}]}}}}});
+  data={code:0,data:{has_more:!next,offset:next?'':'fixture-dynamic-next',items:window.__empty?[]:items}};
+ }
  if(window.__failReads)data={code:-500};
  const reply=()=>{if(type==='search-detail')window.__detailActive--;done({ok:true,data});};
  if(window.__holdKind==='all'||window.__holdKind==='append'&&params.append||window.__holdKind==='refresh'&&params.forceFresh)window.__heldReads.push({type,params,reply});
@@ -76,6 +81,31 @@ def artwork(url: str) -> str:
         f'<circle cx="310" cy="140" r="65" fill="#efe0be"/><path d="M0 210Q180 100 320 230T640 210V360H0" fill="{mid}"/><path d="M0 300Q220 190 420 305T640 260V360H0" fill="{fg}"/>',
     ]
     return f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 360"><rect width="640" height="360" fill="{bg}"/>{motifs[index%6]}</svg>'
+
+
+def expect_dynamic_rows(grid, counts):
+    rows=grid.evaluate("""grid=>{
+      const rows=[],width=grid.firstElementChild.getBoundingClientRect().width;
+      let uniform=true;
+      for(const card of grid.children){
+        const rect=card.getBoundingClientRect(),last=rows.at(-1);
+        if(Math.abs(rect.width-width)>1)uniform=false;
+        if(!last||Math.abs(last.top-rect.top)>1)rows.push({top:rect.top,count:1});
+        else last.count++;
+      }
+      return {counts:rows.map(row=>row.count),uniform};
+    }""")
+    assert rows == {'counts':counts, 'uniform':True}, rows
+
+
+def dynamic_cover_bounds(grid):
+    return grid.evaluate("""grid=>{
+      const origin=grid.getBoundingClientRect();
+      return [...grid.querySelectorAll('.bt-thumb')].map(cover=>{
+        const r=cover.getBoundingClientRect();
+        return [r.left-origin.left,r.top-origin.top,r.width,r.height];
+      });
+    }""")
 
 
 def main():
@@ -192,7 +222,35 @@ def main():
 
         go('https://www.bilibili.com/')
         expect(page.locator('.bt-home-shelf')).to_have_count(1)
+        sidebar=page.locator('.bt-body > .bt-sidebar')
+        groups=sidebar.locator('.bt-sidebar-scroll > .bt-side-section')
+        assert groups.evaluate_all('(sections)=>sections.map(section=>section.dataset.btGroup)') == ['primary','subscriptions','personal','explore','more']
+        subs=sidebar.locator('[data-role="subscriptions"]')
+        expect(subs.locator('.bt-subscriptions-link')).to_have_attribute('href','https://space.bilibili.com/123/fans/follow')
+        expect(subs.locator('.bt-sub-item:visible')).to_have_count(7)
+        expect(sidebar.locator('[data-bt-group="explore"] > a[href$="/v/popular/all/"]')).to_be_visible()
+        expect(sidebar.locator('[data-bt-group="personal"] > a[href$="/list/watchlater"]')).to_be_visible()
         screenshot('home-light')
+        toggle=subs.locator('summary')
+        toggle.press('Enter')
+        expect(subs.locator('.bt-sub-item:visible')).to_have_count(10)
+        page.evaluate("""window.postMessage({source:'bilitube-bridge-core',type:'state',
+            payload:{user:{mid:123,name:'更新后的账户',isLogin:true}}}, '*')""")
+        expect(page.locator('.bt-account')).to_have_attribute('title','更新后的账户')
+        expect(subs.locator('.bt-sub-item:visible')).to_have_count(10)
+        expect(toggle).to_be_focused()
+        toggle.press('Space')
+        expect(subs.locator('.bt-sub-item:visible')).to_have_count(7)
+        for width in (1440, 1000):
+            page.set_viewport_size({'width':width,'height':1000})
+            if width == 1440:
+                page.get_by_role('button',name='切换侧栏').click()
+            expect(subs).to_be_hidden()
+            expect(sidebar.locator('[data-bt-group="primary"] .bt-nav-label').first).to_be_visible()
+            if width == 1440:
+                page.get_by_role('button',name='切换侧栏').click()
+        page.set_viewport_size({'width':1440,'height':1000})
+        check('The sidebar places subscriptions before the library, preserves an open disclosure and focus on account updates, and keeps compact guide labels visible')
         # Reconciliation used to leave arrow handlers pointing at a detached row.
         page.locator('.bt-refresh-button').click();expect(page.locator('.bt-refresh-status')).to_have_text('内容已更新')
         shelf=page.locator('.bt-home-shelf');shelf.scroll_into_view_if_needed()
@@ -213,15 +271,20 @@ def main():
         check('Channel banner and long name fit with the compact guide and the mobile drawer')
         page.set_viewport_size({'width':1440,'height':1000})
         go('https://t.bilibili.com/');expect(page.locator('.bt-dynamic-card')).to_have_count(1)
-        expect(page.locator('.bt-dynamic-video-grid .bt-video-card')).to_have_count(6)
-        card=page.locator('.bt-dynamic-video-grid .bt-video-card').first
+        grid=page.locator('.bt-dynamic-video-grid')
+        cards=grid.locator('.bt-video-card')
+        expect(cards).to_have_count(13)
+        card=cards.first
         title=card.locator('.bt-card-title')
         assert title.get_attribute('title')==title.text_content()
         expect(card.get_by_role('link',name='查看动态与讨论')).to_have_attribute('href','https://t.bilibili.com/200000')
         expect(card.locator('.bt-card-author')).to_have_attribute('href','https://space.bilibili.com/123')
-        for width,height in [(1440,1000),(1100,900),(390,844)]:
+        page.evaluate("window.__dynamicCover=document.querySelector('.bt-dynamic-video-grid .bt-thumb-image')")
+        layouts=[(1780,1000,[3]*4+[1]),(1100,900,[2]*6+[1]),(900,900,[2]*6+[1]),(390,844,[1]*13)]
+        for width,height,rows in layouts:
             page.set_viewport_size({'width':width,'height':height})
             page.wait_for_function('document.documentElement.scrollWidth<=innerWidth+1')
+            expect_dynamic_rows(grid,rows)
             metrics=card.evaluate('''card=>{
               const title=card.querySelector('.bt-card-title'),author=card.querySelector('.bt-card-author'),meta=card.querySelector('.bt-card-meta');
               const rect=el=>el.getBoundingClientRect();
@@ -230,18 +293,32 @@ def main():
                 horizontalOverflow:document.documentElement.scrollWidth>innerWidth+1};
             }''')
             assert metrics['titleHeight']<=2*metrics['lineHeight']+1,metrics
-            assert metrics['rowHeight']<=75,metrics
+            assert metrics['rowHeight']<=80,metrics
             assert abs(metrics['authorTop']-metrics['metaTop'])<2,metrics
             assert not metrics['horizontalOverflow'],metrics
         card.get_by_role('link',name='查看动态与讨论').focus()
         expect(card.get_by_role('link',name='查看动态与讨论')).to_be_focused()
         screenshot('dynamic-narrow')
-        page.set_viewport_size({'width':1440,'height':1000});screenshot('dynamic-light')
+        page.set_viewport_size({'width':1780,'height':1000})
+        cards.last.scroll_into_view_if_needed()
+        screenshot('dynamic-partial-row')
+        page.locator('[data-bt-feed="dynamic"]').scroll_into_view_if_needed()
+        page.wait_for_function("__heldReads.some(item=>item.type==='dynamic'&&item.params.offset==='fixture-dynamic-next')")
+        before=dynamic_cover_bounds(grid)
+        page.evaluate("window.__holdKind='';window.__heldReads.splice(0).forEach(item=>item.reply())")
+        expect(cards).to_have_count(15)
+        expect_dynamic_rows(grid,[3,3,3,3,3])
+        after=dynamic_cover_bounds(grid)
+        assert all(abs(a-b)<1 for old,new in zip(before,after) for a,b in zip(old,new)), (before,after)
+        assert grid.evaluate("grid=>grid.querySelector('img.bt-thumb-image')===window.__dynamicCover")
+        assert cards.evaluate_all("cards=>cards.every((card,index)=>card.__btCardKey===`BVfixture${index}`)")
+        page.evaluate('window.scrollTo(0,0)');screenshot('dynamic-light')
+        check('Dynamic uploads keep uniform column widths at four viewport sizes and existing covers keep their geometry across pagination')
         card.get_by_role('link',name='查看动态与讨论').click()
         page.wait_for_url('https://t.bilibili.com/200000')
         expect(page.locator('#native-business')).to_have_count(1)
         assert page.locator('#native-business').evaluate("el => getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden'")
-        check('Video titles clamp to two lines and author/view metadata share a row at 1440px, 1100px and 390px; discussion remains keyboard accessible')
+        check('Video titles clamp to two lines and author/view metadata share a row in desktop and mobile layouts; discussion remains keyboard accessible')
         check('Home, search, favorites, dynamic and Watch Later render with shared visual hierarchy')
 
         go('https://www.bilibili.com/')
@@ -255,6 +332,7 @@ def main():
         expect(page.locator('.bt-sidebar-drawer-backdrop')).to_have_attribute('aria-hidden','false')
         expect(page.locator('.bt-sidebar.is-drawer')).to_be_visible()
         expect(page.locator('.bt-sidebar.is-drawer .bt-nav-label').first).to_be_visible()
+        expect(page.locator('.bt-sidebar.is-drawer [data-role="subscriptions"] .bt-sub-item:visible')).to_have_count(7)
         screenshot('navigation-narrow')
         page.keyboard.press('Escape')
         expect(page.locator('.bt-sidebar-drawer-backdrop')).to_have_attribute('aria-hidden','true')

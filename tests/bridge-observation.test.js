@@ -5,7 +5,7 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(require.resolve('../src/page/bridge.js'), 'utf8');
 
-function createHarness(href) {
+function createHarness(href, loading = false) {
   const messages = [];
   let parses = 0, clones = 0;
   const location = new URL(href);
@@ -22,9 +22,16 @@ function createHarness(href) {
     send() { this.onLoad?.();this.onLoad = null; }
   }
   const events = new Map();
+  const documentEvents = new Map();
   const context = vm.createContext({
     URL:CountingURL, URLSearchParams, XMLHttpRequest, location, history:{},
-    document:{querySelector:() => null, querySelectorAll:() => []},
+    document:{
+      readyState:loading?'loading':'complete',
+      documentElement:{},
+      querySelector:() => null, querySelectorAll:() => [],
+      addEventListener:(type, listener) => documentEvents.set(type, listener),
+    },
+    MutationObserver:class { observe() {} disconnect() {} },
     fetch:() => response,
     postMessage:message => messages.push(message),
     addEventListener:(type, listener) => events.set(type, listener),
@@ -33,7 +40,13 @@ function createHarness(href) {
   vm.runInContext('window = globalThis', context);
   vm.runInContext(source, context);
   context.sendState = events.get('message');
-  return {context, messages, response, location, payload, counts:() => ({parses, clones})};
+  return {
+    context, messages, response, location, payload, counts:() => ({parses, clones}),
+    finishParsing(){
+      context.document.readyState='interactive';
+      documentEvents.get('readystatechange')?.();
+    },
+  };
 }
 
 test('unrelated fetch and XHR skip parsing and preserve the page fetch promise', () => {
@@ -78,4 +91,80 @@ test('one state replay posts an SSR search snapshot once', () => {
   const snapshots = h.messages.filter(message => message.type === 'native-data');
   assert.equal(snapshots.length, 1);
   assert.equal(snapshots[0].payload.params.keyword, 'fixture');
+});
+
+test('search replays the current Pinia response for the All and User tabs', () => {
+  const user = {mid:946974, uname:'Creator', fans:12000};
+  const grouped = {page:1,numPages:4,result:[{result_type:'bili_user',data:[user]},{result_type:'video',data:[{bvid:'BVfixture'}]}]};
+  const typed = {page:2,numPages:3,result:[{mid:42,uname:'Second page creator'}]};
+  for (const [path,category,data] of [['all?keyword=fixture','all',grouped],['upuser?keyword=fixture&page=2','user',typed]]) {
+    const h = createHarness(`https://search.bilibili.com/${path}`, true);
+    h.context.__pinia = {searchResponse:{searchAllResponse:grouped}, searchTypeResponse:{searchTypeResponse:{_rawValue:typed}}};
+    vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'state'}})", h.context);
+    const snapshot = h.messages.find(message => message.type === 'native-data').payload;
+    assert.equal(snapshot.params.category, category);
+    assert.equal(snapshot.params.page, data.page);
+    assert.equal(snapshot.payload.data.result, data.result);
+    assert.equal(snapshot.payload.data.numPages, data.numPages);
+
+    h.messages.length = 0;
+    h.location.search = '?keyword=different';
+    vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'state'}})", h.context);
+    assert.equal(h.messages.some(message => message.type === 'native-data'), false);
+  }
+});
+
+test('native search card fallback includes creator cards in both search tabs', () => {
+  const name = {textContent:'Creator',href:'https://space.bilibili.com/42'};
+  const card = {querySelector:selector => selector.startsWith('h2 a') ? name : null};
+  for (const [path,selector] of [['all','.user-info > .info-card'],['upuser','.b-user-info-card']]) {
+    const h = createHarness(`https://search.bilibili.com/${path}?keyword=fixture`);
+    h.context.document.querySelectorAll = value => value === selector ? [card,card] : [];
+    vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'state'}})", h.context);
+    const result = h.messages.find(message => message.type === 'native-data').payload.payload.data.result;
+    const users = path === 'all' ? result.find(section => section.result_type === 'bili_user').data : result;
+    assert.equal(users.length, 1);
+    assert.equal(users[0].mid, '42');
+    assert.equal(users[0].uname, 'Creator');
+  }
+});
+
+test('search publishes embedded creators at the end of parsing before deferred scripts finish', () => {
+  const h = createHarness('https://search.bilibili.com/upuser?keyword=fixture', true);
+  const result = [{mid:42,uname:'Creator'}];
+  h.context.__pinia = {searchTypeResponse:{searchTypeResponse:{page:1,numPages:1,result}}};
+  h.finishParsing();
+  const snapshot = h.messages.find(message => message.type === 'native-data').payload;
+  assert.equal(snapshot.params.category, 'user');
+  assert.equal(snapshot.payload.data.result, result);
+});
+
+test('the homepage replays the server-rendered recommendation list as page one', () => {
+  const h = createHarness('https://www.bilibili.com/?spm_id_from=fixture');
+  const firstCard = {bvid:'BVfixture', title:'Homepage', cid:123, pic:'https://i0.hdslb.com/fixture.jpg', owner:{mid:456, name:'Fixture'}};
+  const items = [firstCard];
+  h.context.__pinia = {feed:{data:{_rawValue:{recommend:{item:items}}}}};
+  const replay = "sendState({source:window,data:{source:'bilitube-content-core',type:'state'}})";
+  vm.runInContext(replay, h.context);
+  items.push({bvid:'BVnext', title:'Later item'});
+  vm.runInContext(replay, h.context);
+  const snapshots = h.messages.filter(message => message.type === 'native-data');
+  assert.equal(snapshots.length, 2);
+  for (const {payload} of snapshots) {
+    assert.equal(payload.type, 'home');
+    assert.equal(payload.params.page, 1);
+    assert.equal(payload.href, h.location.href);
+    assert.equal(payload.payload.code, 0);
+    assert.equal(payload.payload.data.item.length, 1);
+    assert.deepEqual(payload.payload.data.item[0], firstCard);
+  }
+});
+
+test('a missing or empty home recommendation list does not replace the API fallback', () => {
+  const h = createHarness('https://www.bilibili.com/', true);
+  h.context.__pinia = {feed:{data:{_rawValue:{recommend:{item:[]}}}}};
+  assert.equal(h.messages.some(message => message.type === 'native-home-missing'), false);
+  h.finishParsing();
+  assert.equal(h.messages.find(message => message.type === 'native-home-missing').payload.href, h.location.href);
+  assert.equal(h.messages.some(message => message.type === 'native-data'), false);
 });

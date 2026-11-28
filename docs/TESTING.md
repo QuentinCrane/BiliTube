@@ -35,7 +35,7 @@ git diff --check
 动效与界面需要真实 Chromium 渲染，用两个独立的脚本，不新增 npm 依赖（脚本以 Chrome/Edge 无头模式运行，可用 `BROWSER_EXECUTABLE` 覆盖路径）：
 
 ```powershell
-# 同路由 FLIP、分页追加、动效开关和主题互斥的数值断言
+# 同路由 FLIP、分页追加、动效开关和主题互斥，用独立 Edge 的正常动画时钟验证
 python scripts/motion_smoke.py
 
 # 图片字节、预览查询字节和 500 张卡片的挂载基线
@@ -136,6 +136,8 @@ python scripts/watch_navigation_probe.py --clicks 5
 `python scripts/watch_later_smoke.py` 使用模拟账号和接口数据，检查稍后再看的同站点读取与写入回退、加入和移除、视频切换及读取失败处理；不会访问或修改真实账号的数据。
 
 `python scripts/watch_controls_smoke.py` 检查 BPX 控件的桌面对齐、分屏换行、原生可见状态和菜单交互。加上 `--live` 会在临时未登录的 Edge 配置中加载公开 Bilibili 视频，在 PC 分屏和桌面大窗操作进度条、宽屏、网页全屏、全屏和随页小窗，并检查画中画按钮的命中。点赞、投币、收藏、长按点赞和分享使用真实页面控件。未登录测试验证登录弹窗及分享菜单，登录后的写入和三连成功动画需使用登录态验收。
+
+`python scripts/watch_playlist_smoke.py` 使用离线原生合集夹具检查当前播放项、长标题、分集展开和推荐卡片的布局；加上 `--live` 会在临时未登录的 Edge 配置中加载公开合集，检查当前项对齐并切换到上一项。截图写入 `output/playwright/watch-playlist/`。
 
 `python scripts/recommendation_navigation_smoke.py` 使用临时未登录配置检查实际扩展中首页与播放页推荐和搜索的打开方式，以及推荐设置分别保存和同步、修饰键与键盘导航。
 

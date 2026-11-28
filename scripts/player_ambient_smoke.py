@@ -73,6 +73,10 @@ def main() -> None:
         expect(page.locator("html")).to_have_class(re.compile(r"bt-watch-decorated"))
         page.evaluate("window.__video=document.querySelector('#native-video');window.__useFrame(window.__video,180,320)")
         expect(page.locator(".bt-player-ambient-active canvas.bt-player-ambient")).to_have_count(1)
+        page.wait_for_function("() => getComputedStyle(document.querySelector('#native-video')).clipPath.startsWith('inset(')")
+        portrait_clip = page.evaluate("() => getComputedStyle(document.querySelector('#native-video')).clipPath")
+        assert portrait_clip.startswith("inset("), portrait_clip
+        checks.append("the native video is clipped to its picture so the blurred margins are visible")
         page.wait_for_function("window.__draws>=3")
         page.evaluate("""() => {
           window.__frameCount=0;window.__trackFrames=true;window.__drawsBeforeTrack=window.__draws;
@@ -97,17 +101,28 @@ def main() -> None:
         page.evaluate("window.__video.pause()")
         page.wait_for_timeout(150)
         draws = page.evaluate("window.__draws")
+        page.evaluate("""() => {
+          const area=document.querySelector('.bpx-player-video-area');
+          const overlay=document.createElement('div');
+          overlay.hidden=true;area.append(overlay);overlay.remove();
+        }""")
         page.wait_for_timeout(350)
         assert page.evaluate("window.__draws") == draws
         page.evaluate("window.__video.play()")
         page.wait_for_function("count=>window.__draws>count", arg=draws)
         checks.append("pause stops frame updates and playback resumes them")
 
-        page.evaluate("window.__settingsListener({bilitubeCoreSettings:{newValue:{playerAmbient:false}}},'local')")
+        page.evaluate("""() => {
+          window.__releasedCanvas=document.querySelector('canvas.bt-player-ambient');
+          window.__settingsListener({bilitubeCoreSettings:{newValue:{playerAmbient:false}}},'local');
+        }""")
         expect(page.locator("canvas.bt-player-ambient")).to_have_count(0)
+        assert page.evaluate("!window.__releasedCanvas.isConnected && window.__releasedCanvas.width===0 && window.__releasedCanvas.height===0")
+        assert page.evaluate("() => getComputedStyle(document.querySelector('#native-video')).clipPath") == "none"
         assert page.evaluate("document.querySelector('#native-video')===window.__video && !window.__video.paused")
         page.evaluate("window.__settingsListener({bilitubeCoreSettings:{newValue:{playerAmbient:true}}},'local')")
         expect(page.locator(".bt-player-ambient-active canvas.bt-player-ambient")).to_have_count(1)
+        page.wait_for_function("() => getComputedStyle(document.querySelector('#native-video')).clipPath.startsWith('inset(')")
         checks.append("storage preference takes effect immediately without restarting the native video")
 
         page.evaluate("document.querySelector('canvas.bt-player-ambient').remove()")
@@ -117,6 +132,25 @@ def main() -> None:
         page.evaluate("window.__failDrawing=false;window.__video.dispatchEvent(new Event('playing'))")
         expect(page.locator(".bt-player-ambient-active canvas.bt-player-ambient")).to_have_count(1)
         checks.append("removed backgrounds are recreated and unavailable video frames fall back cleanly")
+
+        removals = page.evaluate("""() => new Promise(resolve => {
+          const perch = window.__video.closest('.bpx-player-video-perch');
+          let count = 0;
+          function removeCanvas() {
+            const canvas = perch.querySelector('canvas.bt-player-ambient');
+            if (canvas && count < 128) { count++; canvas.remove(); }
+          }
+          const native = new MutationObserver(removeCanvas);
+          native.observe(perch, {childList:true});
+          setTimeout(() => { native.disconnect(); resolve(count); }, 0);
+          removeCanvas();
+        })""")
+        assert removals == 2, removals
+        expect(page.locator('canvas.bt-player-ambient')).to_have_count(0)
+        assert page.evaluate("!window.__video.paused && getComputedStyle(window.__video).clipPath==='none'")
+        page.evaluate("window.__video.dispatchEvent(new Event('playing'))")
+        expect(page.locator('.bt-player-ambient-active canvas.bt-player-ambient')).to_have_count(1)
+        checks.append('repeated native canvas removal yields to the browser and restores the video surface')
 
         page.evaluate("""async() => {
           clearInterval(window.__sourceTimer);
@@ -184,9 +218,22 @@ def main() -> None:
         page.evaluate("document.querySelector('.bpx-player-container').dataset.screen='web'")
         expect(page.locator("html")).to_have_class(re.compile(r"bt-player-web-fullscreen"))
         expect(page.locator(".bt-player-ambient-active canvas.bt-player-ambient")).to_have_count(1)
+        page.wait_for_function("() => getComputedStyle(document.querySelector('#native-video')).clipPath.startsWith('inset(')")
         page.evaluate("document.querySelector('.bpx-player-container').dataset.screen='normal'")
         expect(page.locator("html")).not_to_have_class(re.compile(r"bt-player-web-fullscreen"))
         checks.append("video replacement and web fullscreen transitions retain the effect")
+
+        page.evaluate("""() => {
+          window.__releasedCanvas=document.querySelector('canvas.bt-player-ambient');
+          window.__detachedPlayer=document.querySelector('#playerWrap');
+          window.__detachedPlayer.remove();
+        }""")
+        page.wait_for_function("window.__releasedCanvas.width===0 && window.__releasedCanvas.height===0")
+        assert page.evaluate("window.__video.style.clipPath==='none' || !window.__video.style.clipPath")
+        page.evaluate("document.querySelector('.left-container').prepend(window.__detachedPlayer)")
+        expect(page.locator(".bt-player-ambient-active canvas.bt-player-ambient")).to_have_count(1)
+        assert page.evaluate("document.querySelector('#native-video')===window.__video")
+        checks.append("detaching the native host releases its canvas and clip; reattaching it resumes with the same video")
 
         page.evaluate("window.__settingsListener({bilitubeCoreSettings:{newValue:{enabled:false}}},'local')")
         expect(page.locator("canvas.bt-player-ambient")).to_have_count(0)

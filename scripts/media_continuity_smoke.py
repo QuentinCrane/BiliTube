@@ -29,7 +29,7 @@ def main():
     css = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in content["css"])
     mock = MOCK.replace("motionMode:'reduced'", "motionMode:'full',theme:'light'").replace("duration:'2:00', mid:123", "pic:'https://fixture.invalid/thumb.svg',duration:'2:00', mid:123")
     mock += r"""
-    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=new WeakMap();window.__revealRecords=[];window.__pauseReveal=false;
+    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=new WeakMap();window.__revealRecords=[];window.__pauseReveal=false;window.__previewReads=[];
     chrome.storage.onChanged.addListener=listener=>{window.__settingsListener=listener};
     chrome.storage.local.set=values=>{
       const value=JSON.parse(JSON.stringify(values.bilitubeCoreSettings));window.__savedSettings=value;
@@ -39,7 +39,13 @@ def main():
     chrome.runtime.sendMessage=(message,done)=>{
       if(message.type==='home-sections'){window.__deliverShelves=()=>done({ok:true,data:{popular:{code:0,data:{list:[{bvid:'BVshelf',title:'Late shelf',pic:'https://fixture.invalid/shelf.svg',owner:{mid:123,name:'Fixture'}}]}}}});return;}
       if(message.type==='space-profile'){window.__deliverProfile=()=>send(message,done);return;}
-      if(message.type==='preview'){done({ok:true,data:{url:'https://fixture.invalid/preview.webm'}});return;}
+      if(message.type==='preview'){
+        const bvid=message.params.bvid;window.__previewReads.push(bvid);
+        const data=bvid==='BVhoverFallback'
+          ? {url:'https://fixture.invalid/watch-preview.webm',backupUrl:'https://fixture.invalid/watch-preview-mirror.webm'}
+          : {url:'https://fixture.invalid/preview.webm'};
+        done({ok:true,data});return;
+      }
       send(message,done);
     };
     document.addEventListener('loadstart',event=>{if(event.target.tagName==='VIDEO')window.__loadStarts++},true);
@@ -63,16 +69,33 @@ def main():
     with sync_playwright() as p:
         browser = p.chromium.launch(executable_path=args.browser, headless=True)
         context = browser.new_context(viewport={"width":1440,"height":900}, reduced_motion="no-preference")
+        watch_media_reads = []
+        pending_watch_media = []
 
         def respond(route):
             if route.request.resource_type == "media":
+                if route.request.url.endswith('/watch-preview.webm'):
+                    watch_media_reads.append('primary')
+                    # Leave the request pending until the first-frame timer releases this source.
+                    pending_watch_media.append(route)
+                    return
+                if route.request.url.endswith('/watch-preview-mirror.webm'):
+                    watch_media_reads.append('mirror')
                 route.fulfill(path=str(video), content_type="video/webm")
             elif route.request.resource_type == "image":
                 route.fulfill(content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="320" height="180"><rect width="320" height="180" fill="#aa6677"/></svg>')
             else:
                 body='<!doctype html><html><body><div id="native-business"></div></body></html>'
                 if '/video/BVnative' in route.request.url:
-                    body='<!doctype html><html><body><div class="video-container-v1"><div class="left-container"><div id="playerWrap"><div class="bpx-player-container" data-screen="normal"><video id="native-video" src="https://fixture.invalid/preview.webm" muted autoplay loop></video></div></div><div class="video-info-container"><h1>Native fixture</h1></div><div id="arc_toolbar_report"><button>Like</button></div><div id="comment-module">Comments</div></div><div class="right-container"><div class="right-container-inner">Recommendations</div></div></div></body></html>'
+                    body='''<!doctype html><html><body><div class="video-container-v1"><div class="left-container">
+                    <div id="playerWrap"><div class="bpx-player-container" data-screen="normal"><video id="native-video" src="https://fixture.invalid/preview.webm" muted autoplay loop></video></div></div>
+                    <div class="video-info-container"><h1>Native fixture</h1></div><div id="arc_toolbar_report"><button>Like</button></div><div id="comment-module">Comments</div>
+                    </div><div class="right-container"><div class="right-container-inner"><div class="recommend-list-v1">
+                    <div class="video-page-card-small"><a class="card-box" href="/video/BVhoverNative/"><div class="pic-box" style="position:relative">
+                    <img src="https://fixture.invalid/thumb.svg"><div class="v-recommend-inline-player"><video id="native-preview" muted loop preload="none" src="https://fixture.invalid/preview.webm"></video></div>
+                    </div><span>Native preview</span></a></div>
+                    <div class="video-page-card-small"><a class="card-box" href="/video/BVhoverFallback/"><div class="pic-box" style="position:relative"><img src="https://fixture.invalid/thumb.svg"></div><span>Fallback preview</span></a></div>
+                    </div></div></div></div></body></html>'''
                 route.fulfill(content_type="text/html", body=body)
         context.route("**/*", respond)
         context.add_init_script(mock + "\naddEventListener('DOMContentLoaded',()=>{\n" + sources + "\n},{once:true});")
@@ -182,6 +205,80 @@ def main():
         expect(page.locator('html')).to_have_attribute('data-bt-theme','dark')
         assert page.evaluate("window.__native===document.querySelector('#native-video')&&window.__loadStarts===window.__initialLoads")
         report["checks"].append("native video and Watch chrome retain identity and playback through tracking URL and theme changes")
+
+        watch_chrome = page.locator('#bilitube-watch-layer')
+        menu = watch_chrome.locator('.bt-topbar-left button').first
+        drawer = watch_chrome.locator('.bt-sidebar-drawer-backdrop')
+        page.evaluate("""() => {
+          const html = document.documentElement;
+          let misclassified = false;
+          const observer = new MutationObserver(() => {
+            if (html.classList.contains('bt-native-lightbox')) misclassified = true;
+          });
+          observer.observe(html, {attributes:true,attributeFilter:['class']});
+          window.__finishDrawerCheck = () => { observer.disconnect(); return misclassified; };
+        }""")
+        menu.click()
+        expect(drawer).to_have_attribute('aria-hidden', 'false')
+        # Let both delayed native-overlay checks run with the drawer open.
+        page.wait_for_timeout(500)
+        assert not page.evaluate('window.__finishDrawerCheck()'), 'Watch drawer was mistaken for a native lightbox'
+        expect(watch_chrome).to_have_css('opacity', '1')
+        expect(drawer.locator('.bt-sidebar-drawer')).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(drawer).to_have_attribute('aria-hidden', 'true')
+        expect(menu).to_be_focused()
+        menu.click()
+        page.mouse.click(700, 100)
+        expect(drawer).to_have_attribute('aria-hidden', 'true')
+
+        page.evaluate("""() => {
+          const host = document.createElement('div');
+          host.id = 'fixture-lightbox';
+          const root = host.attachShadow({mode:'open'});
+          const overlay = document.createElement('div');
+          overlay.style.cssText = 'position:fixed;inset:0;z-index:2000';
+          const content = document.createElement('span');
+          content.style.cssText = 'display:block;width:100%;height:100%';
+          overlay.append(content);
+          root.append(overlay);
+          document.body.append(host);
+        }""")
+        assert page.evaluate("document.elementFromPoint(innerWidth/2, innerHeight/2).id === 'fixture-lightbox'")
+        expect(watch_chrome).to_have_css('visibility', 'hidden')
+        page.locator('#fixture-lightbox').evaluate('overlay => overlay.remove()')
+        expect(watch_chrome).to_have_css('visibility', 'visible')
+        assert page.evaluate("window.__native===document.querySelector('#native-video')&&window.__loadStarts===window.__initialLoads&&!window.__native.paused")
+        report["checks"].append("opening the Watch drawer keeps navigation and playback visible; Escape and backdrop click close it, and a native shadow-root lightbox hides the topbar")
+
+        covers = page.locator('.bt-native-watch-aside .pic-box')
+        covers.first.hover()
+        page.locator('#native-preview').evaluate('el=>el.play()')
+        page.wait_for_timeout(1750)
+        assert page.evaluate("document.querySelector('#native-preview').currentTime>0&&window.__previewReads.length===0")
+        fallback = covers.nth(1)
+        fallback.hover()
+        layer = fallback.locator('.bt-preview-layer')
+        layer.wait_for(state='attached')
+        expect(layer).to_be_hidden()
+        expect(fallback.locator('img')).to_be_visible()
+        assert page.evaluate('window.__previewReads') == ['BVhoverFallback']
+        expect(layer).to_be_visible(timeout=7000)
+        page.wait_for_function("document.querySelector('.bt-preview-video')?.currentTime>0")
+        assert watch_media_reads == ['primary','mirror']
+        expect(layer.locator('video')).to_have_attribute('src', 'https://fixture.invalid/watch-preview-mirror.webm')
+        for route in pending_watch_media:
+            route.abort()
+        page.evaluate("window.__settingsListener({bilitubeCoreSettings:{newValue:{openWatchRecommendationsInNewTab:true}}},'local')")
+        progress = layer.locator('.bt-preview-progress')
+        url = page.url
+        progress.click(position={'x':int(progress.bounding_box()['width']*.65),'y':8})
+        page.wait_for_function("document.querySelector('.bt-preview-video')?.currentTime>2")
+        assert page.url == url and len(context.pages) == 1
+        page.mouse.move(8, 96)
+        expect(layer).to_have_count(0)
+        assert page.evaluate("window.__native===document.querySelector('#native-video')&&!window.__native.paused")
+        report["checks"].append("Watch prefers native hover playback, keeps the poster through a stalled stream, then plays one mirror; seeking stays in place and leaving releases the stream")
         assert not errors, errors
         report['page_errors'] = errors
         report['browser'] = browser.version

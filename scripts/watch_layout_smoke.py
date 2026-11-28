@@ -21,16 +21,22 @@ body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
 .left-container{width:820px}.right-container{width:350px;margin-left:30px}
 .video-info-container{height:90px}.video-info-container h1{font-size:24px;margin:12px 0}
 .video-info-detail-list{height:24px}.player-wrap{width:820px;height:460px}
-.bpx-player-container{background:#101820}.bpx-player-video-wrap{height:calc(100% - 56px)}.bpx-player-sending-bar{height:56px}video{display:block;width:100%;height:100%}
+.bpx-player-primary-area{height:100%;display:flex;flex-direction:column}.bpx-player-video-wrap{flex:1;min-height:0;background:#000}
+.bpx-player-sending-area{flex:0 0 56px}.bpx-player-sending-bar{height:56px;background:var(--bt-bg)}video{display:block;width:100%;height:100%}
 .up-info-container{height:104px}.recommend-list-v1{margin-top:12px}
 .video-page-card-small{height:95px}.pic-box{position:relative;background:#b4c5ce}.card-box{display:flex}
 .pic-box .video-awesome-img{position:absolute;top:0;width:158px;height:89px}.b-img__inner{width:158px;height:89px}
-.video-toolbar-left{height:40px}.video-desc{height:80px}
+.video-page-operator-card-small .pic-box{width:168px;height:107px}.video-page-operator-card-small .pic{position:relative}
+.framepreview-box{position:absolute;bottom:0;width:100%;height:calc(100% + 10px)}.framepreview-box .box-a{position:absolute;top:10px}
+.v-recommend-inline-player{position:absolute;inset:0}.v-recommend-inline-player>.bpx-docker{width:190px;height:107px}
+.v-recommend-inline-player .bpx-player-container{width:100%;height:100%}
+.video-page-operator-card-small .info{margin-left:10px}.video-page-operator-card-small .title{word-break:break-all}
+.video-toolbar-container,.video-toolbar-left-main{display:flex}.video-toolbar-left{height:40px}.video-desc{height:80px}
 </style></head><body><header class="bili-header">Native header</header><div id="app">
 <div id="mirror-vdcon" class="video-container-v1"><div class="left-container">
 <div class="video-info-container"><h1>沿着海岸线，记录日落前的最后一束光</h1><div class="video-info-detail-list">12.8 万播放 · 2 天前</div></div>
-<div id="playerWrap" class="player-wrap"><div class="bpx-player-container" data-screen="normal"><div class="bpx-player-video-wrap"><video id="native-video" muted></video></div><div class="bpx-player-sending-bar">弹幕</div></div></div>
-<div id="arc_toolbar_report" class="video-toolbar-container"><div class="video-toolbar-left"><button>点赞</button><button>收藏</button></div></div>
+<div id="playerWrap" class="player-wrap"><div id="bilibili-player"><div class="bpx-player-container" data-screen="normal"><div class="bpx-player-primary-area"><div class="bpx-player-video-wrap"><video id="native-video" muted></video></div><div class="bpx-player-sending-area"><div class="bpx-player-sending-bar"><div class="bpx-player-video-inputbar"><input aria-label="发送弹幕"></div></div></div></div></div></div></div>
+<div id="arc_toolbar_report" class="video-toolbar-container"><div class="video-toolbar-left"><div class="video-toolbar-left-main"><button class="video-like">点赞</button><button class="video-coin">投币</button><button class="video-fav">收藏</button><button class="video-share">分享</button></div></div><div class="video-toolbar-right"><button>更多</button></div></div>
 <div id="v_desc" class="video-desc">傍晚的海风与远处的灯塔</div><div id="comment-module">评论</div>
 </div><aside class="right-container"><div class="right-container-inner">
 <div class="up-info-container"><a class="up-name" href="https://space.bilibili.com/123">海岸手记</a><button>关注</button></div>
@@ -47,7 +53,11 @@ def main():
     css = '\n'.join((ROOT / name).read_text(encoding='utf-8') for name in content['css'])
     sources = '\n;\n'.join((ROOT / name).read_text(encoding='utf-8') for name in content['js'] if name not in ['src/core/app.js', 'src/page/preflight.js'])
     card = '<div class="video-page-card-small"><a class="card-box" href="/video/BVrelated"><div class="pic-box"><div class="video-awesome-img"><div class="b-img"><img class="b-img__inner" alt=""></div></div></div><div class="info"><span class="title">旅行中的片刻宁静</span><span class="upname">海岸手记</span><span class="playinfo">2.4 万播放</span></div></a></div>'
-    fixture = FIXTURE.replace('__CSS__', css).replace('__CARDS__', card * 4)
+    operator = '''<div class="video-page-operator-card-small"><div class="card-box">
+      <div class="pic-box"><div class="pic"><div class="framepreview-box"><a class="box-a" href="/video/BVoperator"><div class="b-img"><img class="b-img__inner" alt=""></div></a></div></div></div>
+      <div class="info"><a href="/video/BVoperator"><span class="title">总决赛回放 GEN vs BLG</span></a><span class="upname">赛事频道</span></div>
+    </div></div>'''
+    fixture = FIXTURE.replace('__CSS__', css).replace('__CARDS__', card + operator + card * 3)
     errors = []
     results = []
     with sync_playwright() as p:
@@ -66,6 +76,26 @@ def main():
             for name in before:
                 for dimension in before[name]:
                     assert abs(before[name][dimension] - after[name][dimension]) < .1, (name, dimension, before, after)
+
+        def assert_windowed_player(page):
+            surface = page.evaluate("""() => {
+              const host = document.querySelector('#playerWrap');
+              const background = node => getComputedStyle(node).backgroundColor;
+              return {
+                page:background(document.body), host:background(host),
+                bar:background(document.querySelector('.bpx-player-sending-bar')),
+                video:background(document.querySelector('.bpx-player-video-wrap')),
+                radii:[host, document.querySelector('#bilibili-player'), host.querySelector('.bpx-player-container')]
+                  .map(node => getComputedStyle(node).borderRadius),
+                corners:['::before','::after'].map(pseudo => {
+                  const s = getComputedStyle(host, pseudo);
+                  return [s.content, s.height, s.pointerEvents];
+                }),
+              };
+            }""")
+            assert surface['host'] == surface['bar'] == surface['page'] and surface['video'] == 'rgb(0, 0, 0)', surface
+            assert surface['radii'] == ['0px'] * 3, surface
+            assert surface['corners'] == [['""', '12px', 'none']] * 2, surface
 
         def setup(width, theme='light'):
             page = context.new_page()
@@ -88,10 +118,13 @@ def main():
             assert before['player']['y'] == 72, before
             video_box=page.locator('.bpx-player-video-wrap').bounding_box()
             assert abs(video_box['width']/video_box['height']-16/9)<.001,video_box
-            assert abs(before['player']['height']-video_box['height']-56)<.1,before
+            assert abs(before['player']['height']-video_box['height'])<.1,before
+            assert page.locator('.bpx-player-sending-bar').is_hidden()
+            assert_windowed_player(page)
             page.screenshot(path=str(OUTPUT / f'{width}-prepaint.png'))
             mount(page, theme)
             same(before, geometry(page))
+            assert_windowed_player(page)
             assert page.locator('.bt-watch-author-row').count() == 0
             assert page.locator('.recommend-list-v1').is_hidden()
             page.wait_for_timeout(250)
@@ -99,11 +132,33 @@ def main():
             settle(page)
             same(before, geometry(page))
             assert page.locator('.bt-watch-author-row').count() == 1
+            if width <= 390:
+                action_rows = page.locator('.video-toolbar-left-main button').evaluate_all('nodes=>[...new Set(nodes.map(node=>node.getBoundingClientRect().top))]')
+                assert len(action_rows) == 1, (width, action_rows)
+            if width in (390, 1440):
+                toggle = page.locator('.bt-watch-author-row .bt-watch-danmaku')
+                bar = page.locator('.bpx-player-sending-bar')
+                page.evaluate("window.__sending=document.querySelector('.bpx-player-sending-bar')")
+                assert toggle.get_attribute('aria-expanded') == 'false'
+                toggle.click()
+                settle(page)
+                assert toggle.get_attribute('aria-expanded') == 'true'
+                assert bar.is_visible() and bar.locator('input').evaluate('el=>el===document.activeElement')
+                assert bar.evaluate('el=>el===window.__sending')
+                assert abs(geometry(page)['player']['height'] - before['player']['height'] - 56) < .1
+                assert abs(page.locator('.bpx-player-video-wrap').bounding_box()['height'] - video_box['height']) < .1
+                assert page.locator('#playerWrap').evaluate("el=>getComputedStyle(el,'::after').bottom==='56px'")
+                toggle.click()
+                settle(page)
+                assert bar.is_hidden() and toggle.get_attribute('aria-expanded') == 'false'
+                same(before, geometry(page))
             cover = page.locator('.recommend-list-v1 .pic-box').first.bounding_box()
             image = page.locator('.recommend-list-v1 .b-img__inner').first.bounding_box()
             for dimension in ('width', 'height'):
                 assert abs(cover[dimension] - image[dimension]) < 0.2, (cover, image)
-            if width >= 1500:
+            featured = page.locator('.video-page-operator-card-small')
+            assert featured.is_hidden(), width
+            if width >= 1280:
                 author = page.locator('.bt-watch-author-row').bounding_box()
                 toolbar = page.locator('#arc_toolbar_report').bounding_box()
                 assert abs((author['y'] + author['height'] / 2) - (toolbar['y'] + toolbar['height'] / 2)) < 0.1, (author, toolbar)
@@ -137,6 +192,29 @@ def main():
             score = page.evaluate('__shifts.reduce((a,b)=>a+b,0)')
             assert score < .001, (width, score)
             results.append({'width': width, 'theme': theme, 'geometry': before, 'layoutShiftScore': score, 'checks': 'prepaint / mount / hydration geometry identical; native nodes retained; no horizontal overflow'})
+
+            # The site creates the inline BPX player only after entering the cover.
+            preview_cover = page.locator('.video-page-card-small .pic-box').first
+            preview_cover.evaluate("""cover => cover.insertAdjacentHTML('beforeend',
+              '<div class="v-recommend-inline-player visible"><div class="bpx-docker"><div class="bpx-player-container"><video muted></video></div></div></div>')""")
+            preview = preview_cover.locator('.v-recommend-inline-player')
+            for selector in ('.bpx-docker', '.bpx-player-container', 'video'):
+                box = preview.locator(selector).bounding_box()
+                for dimension in ('x', 'y', 'width', 'height'):
+                    assert abs(cover[dimension] - box[dimension]) < 0.2, (width, selector, cover, box)
+            preview.evaluate('node=>node.remove()')
+
+            page.evaluate("document.documentElement.classList.add('bt-show-watch-operator-cards')")
+            assert featured.is_visible(), width
+            featured_cover = featured.locator('.pic-box').bounding_box()
+            for selector in ('.pic-box', '.box-a', '.b-img__inner'):
+                box = featured.locator(selector).bounding_box()
+                for dimension in ('width', 'height'):
+                    assert abs(cover[dimension] - box[dimension]) < 0.2, (width, selector, cover, box)
+                assert abs(box['y'] - featured_cover['y']) < 0.2, (width, selector, featured_cover, box)
+            assert featured.locator('.title').evaluate("el=>getComputedStyle(el).wordBreak==='normal'")
+            page.evaluate("document.documentElement.classList.remove('bt-show-watch-operator-cards')")
+            assert featured.is_hidden() and page.locator('.video-page-card-small').first.is_visible(), width
             # Vue resets the reused player's classes when a recommendation opens.
             # Its native height can briefly be zero during the new media load.
             page.evaluate("document.querySelector('#playerWrap').className='player-wrap';document.querySelector('#playerWrap').style.height='0px'")
@@ -163,6 +241,9 @@ def main():
                 page.evaluate("mode=>document.querySelector('.bpx-player-container').dataset.screen=mode", mode)
                 settle(page)
                 assert page.evaluate('name=>document.documentElement.classList.contains(name)', root_class)
+                assert page.locator('#playerWrap').evaluate("""host =>
+                  ['::before','::after'].every(pseudo => getComputedStyle(host, pseudo).content === 'none')
+                """), mode
                 page.evaluate("document.querySelector('.bpx-player-container').dataset.screen='normal'")
                 settle(page)
                 same(before, geometry(page))
@@ -182,6 +263,7 @@ def main():
         before = geometry(page)
         page.wait_for_function("document.documentElement.classList.contains('bt-watch-author-fallback')", timeout=8000)
         same(before, geometry(page))
+        assert page.locator('#bilitube-watch-layer .bt-watch-danmaku').is_visible()
         assert page.locator('.up-info-container').is_visible()
         related_before = page.locator('.recommend-list-v1').bounding_box()
         page.evaluate('window.__hydrated=true;__watch.updateContext({})')

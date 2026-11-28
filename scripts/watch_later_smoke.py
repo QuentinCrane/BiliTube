@@ -46,6 +46,12 @@ MOCK = r"""(() => {
       const {type,params={}}=message;__fixture.requests.push({type,params});
       let data={code:0,data:{}};
       if(type==='watchlater')data={code:-101};
+      if(type==='watchlater'&&params.forceFresh&&__fixture.holdRefresh){
+        __fixture.holdRefresh=false;
+        const list=__fixture.list.slice();
+        __fixture.releaseRefresh=()=>done({ok:true,data:{code:0,data:{list}}});
+        return;
+      }
       if(type==='watchlater-toggle')data={code:-101,aid:Number(params.aid||0),bvid:params.bvid};
       if(type==='account')data={code:0,data:{mid:7,uname:'Fixture',isLogin:true}};
       if(type==='home')data={code:0,data:{item:[item('BVfirst')]}};
@@ -130,9 +136,25 @@ def main() -> None:
         row=library.locator('.bt-library-row:not(.bt-skeleton-library-row)')
         expect(row).to_have_count(1)
         expect(row).to_contain_text('BVfirst')
+        title = row.locator('.bt-card-title')
+        expect(title).to_have_css('text-decoration-line','none')
+        for theme in ('dark','light'):
+            library.evaluate("""theme => {
+              document.documentElement.dataset.btTheme=theme;
+              document.querySelector('#bilitube-root').dataset.btTheme=theme;
+            }""",theme)
+            assert title.evaluate("link => getComputedStyle(link).color === getComputedStyle(link.closest('#bilitube-root')).color")
+        library.evaluate('__fixture.holdRefresh=true')
+        refresh = library.locator('.bt-refresh-button')
+        refresh.click()
+        library.wait_for_function('typeof __fixture.releaseRefresh === "function"')
         row.locator('.bt-library-remove').click()
         expect(row).to_have_count(0)
         assert library.evaluate('__fixture.writes.at(-1).aid') == 11
+        expect(refresh).to_be_enabled()
+        library.evaluate('__fixture.releaseRefresh()')
+        expect(library.locator('.bt-empty')).to_contain_text('稍后再看列表为空')
+        expect(row).to_have_count(0)
         library.close()
 
         failed=open_page('?fail=1')
@@ -145,7 +167,7 @@ def main() -> None:
         assert failed.evaluate('__fixture.writes.length') == 0
         context.close()
         browser.close()
-    print('PASS: same-site fallback, add/remove, video navigation, delayed response, and failed reads')
+    print('PASS: same-site fallback, add/remove, video navigation, delayed response, refresh overlapping removal, and failed reads')
 
 
 if __name__ == '__main__':

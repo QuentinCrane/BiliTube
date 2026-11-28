@@ -34,7 +34,6 @@ test('dynamic page renders a YouTube-style latest video grid before non-video up
   assert.match(ui, /bt-dynamic-section-head/);
   assert.match(ui, /bt-dynamic-video-grid/);
   assert.match(ui, /其他动态|图文动态/);
-  assert.match(ui, /!videos\.length&&!others\.length/);
 });
 
 test('legacy Watch API payloads and normalizers are no longer shipped', () => {

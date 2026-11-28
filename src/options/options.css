@@ -19,6 +19,20 @@
 .settings{width:min(860px,calc(100% - 48px));margin:0 auto;padding:42px 0 88px}.page-head{margin:0 0 34px}.page-head h1{margin:0 0 8px;font-size:28px;font-weight:600}.page-head p{margin:0;color:var(--muted);font-size:14px}.group{margin:0 0 38px}.group-head{margin:0 0 12px}.group-head h2{margin:0 0 5px;font-size:20px;font-weight:600}.group-head p{margin:0;color:var(--muted);font-size:13px;line-height:1.55}
 .card{overflow:hidden;border:1px solid var(--line);border-radius:12px;background:var(--surface)}.row{display:flex;align-items:center;justify-content:space-between;gap:32px;min-height:76px;padding:16px 20px;border-bottom:1px solid var(--line);cursor:default}.row:last-child{border-bottom:0}.row>span{display:grid;gap:4px;min-width:0}.row strong{font-size:14px;font-weight:500}.row small{max-width:600px;color:var(--muted);font-size:12px;line-height:1.5}.row select{min-width:152px;height:36px;padding:0 34px 0 12px;border:1px solid #c6c6c6;border-radius:18px;background:var(--bg);color:var(--text);font:14px inherit;outline:none}.row select:focus-visible{border-color:var(--accent);outline:2px solid color-mix(in srgb,var(--accent) 30%,transparent);outline-offset:2px}
 .row input[type="checkbox"]{appearance:none;position:relative;width:36px;height:20px;flex:0 0 auto;margin:0;border:0;border-radius:10px;background:#909090;cursor:pointer;transition:background .14s ease}.row input[type="checkbox"]::after{content:"";position:absolute;left:2px;top:2px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.25);transition:transform .14s ease}.row input[type="checkbox"]:checked{background:var(--accent)}.row input[type="checkbox"]:checked::after{transform:translateX(16px)}.row input[type="checkbox"]:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sidebar-settings{margin-top:16px}
+.sidebar-settings-head{padding:16px 20px;border-bottom:1px solid var(--line)}
+.sidebar-settings-head h3{margin:0 0 4px;color:var(--text);font-size:16px;font-weight:600}
+.sidebar-settings-head p{margin:0;color:var(--muted);font-size:13px;line-height:1.5}
+.sidebar-options{min-inline-size:0;margin:0;padding:0;border:0}
+.sidebar-option-group+.sidebar-option-group{border-top:1px solid var(--line)}
+.sidebar-option-group>summary{padding:13px 20px;font-size:14px;font-weight:500;cursor:pointer}
+.sidebar-option-group>summary:hover,.sidebar-option:hover{background:var(--hover)}
+.sidebar-option-group>summary:focus-visible{outline:2px solid var(--accent);outline-offset:-3px}
+.sidebar-option-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,156px),1fr));gap:4px 12px;padding:0 12px 14px}
+.sidebar-option{display:flex;align-items:center;gap:10px;min-height:36px;padding:6px 8px;border-radius:8px;font-size:14px;cursor:pointer}
+.sidebar-option input{width:16px;height:16px;flex:none;margin:0;accent-color:var(--accent)}
+.sidebar-option input:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+.sidebar-option-all{grid-column:1/-1;justify-self:start;color:var(--muted);font-size:13px}
 .about-card{padding:18px 20px;border-radius:12px;background:var(--chip)}.about-card strong{font-size:14px}.about-card p{margin:7px 0 0;color:var(--muted);font-size:13px;line-height:1.65}
 #status{position:fixed;left:50%;bottom:24px;z-index:80;transform:translateX(-50%);min-height:22px;padding:8px 14px;border-radius:4px;background:rgba(15,15,15,.92);color:#fff;font-size:13px;box-shadow:0 3px 12px rgba(0,0,0,.22)}#status:empty{display:none}
 @media(max-width:840px){
@@ -34,6 +48,8 @@
   .row{gap:12px;padding-inline:14px}
   .row:has(select){align-items:stretch;flex-direction:column}
   .row select{width:100%;min-width:0}
+  .sidebar-settings-head,.sidebar-option-group>summary{padding-inline:14px}
+  .sidebar-option-list{padding-inline:6px}
   #status{width:max-content;max-width:calc(100% - 24px)}
 }
 @media(prefers-color-scheme:dark){:root{--bg:#0f0f0f;--surface:#0f0f0f;--hover:#272727;--text:#f1f1f1;--muted:#aaa;--line:#3f3f3f;--chip:#272727;--accent:#3ea6ff;color-scheme:dark}.row select{border-color:#5a5a5a}.row input[type="checkbox"]{background:#6e6e6e}}

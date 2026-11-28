@@ -5,7 +5,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createNativeVisibility() {
   const PROTECTED = new Set(['SCRIPT', 'STYLE', 'LINK', 'NOSCRIPT', 'META']);
   function createGuard(doc = document) {
-    let records = [];
+    const records = new Map();
     let hidden = false;
     let protectedRoot = null;
     let observer = null;
@@ -15,8 +15,7 @@
     }
     function recordAndHide(node) {
       if (shouldIgnore(node) || node.dataset.bilitubeCoreHidden === '1') return;
-      records.push({
-        node,
+      records.set(node,{
         display: node.style.getPropertyValue('display'),
         displayPriority: node.style.getPropertyPriority('display'),
         visibility: node.style.getPropertyValue('visibility'),
@@ -30,35 +29,37 @@
       node.dataset.bilitubeCoreHidden = '1';
     }
     function hide(rootNode) {
-      if (hidden || !doc.body) return;
-      records = [];
+      if (!doc.body || hidden && protectedRoot===rootNode) return;
+      if (hidden) restore();
       protectedRoot = rootNode || null;
       for (const child of Array.from(doc.body.children)) recordAndHide(child);
       hidden = true;
       if (typeof MutationObserver !== 'undefined') {
         observer = new MutationObserver((mutations) => {
           for (const mutation of mutations) {
-            for (const node of Array.from(mutation.addedNodes || [])) recordAndHide(node);
+            for (const node of mutation.removedNodes || []) {
+              if (node.parentNode !== doc.body && records.has(node)) restoreNode(node,records.get(node));
+            }
+            for (const node of mutation.addedNodes || []) if (node.parentNode === doc.body) recordAndHide(node);
           }
         });
         observer.observe(doc.body, { childList: true });
       }
     }
+    function restoreNode(node,item) {
+      if (item.display) node.style.setProperty('display', item.display, item.displayPriority || '');
+      else node.style.removeProperty('display');
+      if (item.visibility) node.style.setProperty('visibility', item.visibility, item.visibilityPriority || '');
+      else node.style.removeProperty('visibility');
+      if (item.hadAria) node.setAttribute('aria-hidden', item.aria == null ? '' : item.aria);
+      else node.removeAttribute('aria-hidden');
+      delete node.dataset.bilitubeCoreHidden;
+      records.delete(node);
+    }
     function restore() {
       if (observer) observer.disconnect();
       observer = null;
-      for (const item of records) {
-        const node = item.node;
-        if (!node || !node.style) continue;
-        if (item.display) node.style.setProperty('display', item.display, item.displayPriority || '');
-        else node.style.removeProperty('display');
-        if (item.visibility) node.style.setProperty('visibility', item.visibility, item.visibilityPriority || '');
-        else node.style.removeProperty('visibility');
-        if (item.hadAria) node.setAttribute('aria-hidden', item.aria == null ? '' : item.aria);
-        else node.removeAttribute('aria-hidden');
-        delete node.dataset.bilitubeCoreHidden;
-      }
-      records = [];
+      for (const [node,item] of records) restoreNode(node,item);
       protectedRoot = null;
       hidden = false;
     }

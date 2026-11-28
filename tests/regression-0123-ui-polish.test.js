@@ -16,11 +16,11 @@ test('Watch marks every recommendation container and never treats generic card i
   assert.doesNotMatch(watch, /bt-native-watch-up[^\n]*['"]\.upinfo['"]/);
 });
 
-test('Watch recommendation styling is scoped to the whole native aside so lazy-loaded cards keep metadata visible', () => {
+test('Watch recommendation styling stays within recommendation containers and lazy-loaded cards', () => {
   const css = read('src/styles/core.css');
   assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*video-page-card-small[^)]*\)\s+\.card-box[^\{]*\{[^}]*grid-template-columns\s*:\s*var\(--bt-watch-thumbnail-w\)\s+minmax\(0,1fr\)/s);
-  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*\.title[^)]*\)\{[^}]*-webkit-line-clamp\s*:\s*2/s);
-  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*(?:upname|name|playinfo|meta)[^)]*\)\{[^}]*display\s*:\s*(?:block|flex|inline-flex)!important/s);
+  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*\.bt-native-watch-related[^)]*\.video-page-card-small[^)]*\)\s+:is\([^)]*\.title[^)]*\)\{[^}]*-webkit-line-clamp\s*:\s*2/s);
+  assert.match(css, /\.bt-native-watch-aside\s+:is\([^)]*\.bt-native-watch-related[^)]*\)\s+:is\([^)]*(?:upname|name|playinfo|meta)[^)]*\)\{[^}]*display\s*:\s*(?:block|flex|inline-flex)!important/s);
 });
 
 test('Watch waits for core layout and does not rescan the entire body for every lazy mutation', () => {
@@ -28,7 +28,7 @@ test('Watch waits for core layout and does not rescan the entire body for every 
   assert.match(watch, /function\s+coreRegionsReady\s*\(/);
   assert.match(watch, /classList\.add\([^\n]*['"]bt-watch-ready['"]/);
   assert.doesNotMatch(watch, /regionObserver\.observe\(doc\.body,\s*\{\s*childList:\s*true,\s*subtree:\s*true\s*\}\)/);
-  assert.match(watch, /regionObserver\.observe\([^,]*(?:layout|aside|main)[^,]*,\s*\{\s*childList:\s*true,\s*subtree:\s*true\s*\}\)/);
+  assert.match(watch, /observeOutsidePlayer\([^;]*ready\.player\)/);
 });
 
 test('Watch rebinds core markers after Bilibili rewrites native classes', () => {

@@ -33,7 +33,7 @@ test('the sized variant is the requested src while the original stays as the fal
   const ui = read('src/core/ui.js');
   assert.match(ui, /img\.dataset\.btFullSrc=full/);
   assert.match(ui, /img\.__btDeferredSrc=\{src:rendered,srcset\}/);
-  assert.match(ui, /img\.sizes='auto, 480px'/);
+  assert.match(ui, /img\.sizes=[^\n]*'auto, 480px'/);
   assert.match(ui, /usingOriginal=true;\s*img\.src=full;\s*img\.removeAttribute\('srcset'\);/, 'a rejected variant must fall back to the original');
 });
 

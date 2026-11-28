@@ -57,7 +57,8 @@
         bvid: bvidMatch[1], href, title,
         thumbnail: imageSource(image), duration: text(durationNode),
         author: authorParts.join(' · '), authorHref: authorAnchor && (authorAnchor.href || authorAnchor.getAttribute('href')),
-        avatar: imageSource(avatar), meta:[view?`${view}${T('views','播放')}`:'',published].filter(Boolean).join(' · '),description:text(description),
+        avatar: imageSource(avatar), meta:[view?`${view}${T('views','播放')}`:'',published].filter(Boolean).join(' · '),
+        publishedText:published, description:text(description),
       });
       if (!normalized) continue;
       seen.add(bvidMatch[1]); result.push(normalized);
@@ -86,6 +87,42 @@
     const statNode = queryFirst(doc, ['.view-text','.video-info-detail','.video-data','[class*="video-info"]']);
     const owner = bridgeVideo && bridgeVideo.owner || {};
     const stat = bridgeVideo && bridgeVideo.stat || {};
+    const members = [];
+    const seenMembers = new Set();
+    for (const member of Array.isArray(bridgeVideo && bridgeVideo.staff) ? bridgeVideo.staff : []) {
+      const rawMid = String(member && member.mid || '').trim();
+      const mid = /^\d+$/.test(rawMid) ? rawMid : '';
+      const name = String(member && member.name || '').trim();
+      if (!name && !mid) continue;
+      const key = mid || name.toLocaleLowerCase();
+      if (seenMembers.has(key)) continue;
+      seenMembers.add(key);
+      members.push({
+        mid,
+        name,
+        role: String(member && member.title || '').trim(),
+        href: mid ? `https://space.bilibili.com/${mid}` : '',
+        avatar: abs(member && member.face || ''),
+      });
+    }
+    const rawOwnerMid = String(owner.mid || '').trim();
+    const ownerMid = /^\d+$/.test(rawOwnerMid) ? rawOwnerMid : '';
+    const ownerMember = members.find(member => ownerMid && member.mid === ownerMid);
+    if (ownerMember) {
+      if (!ownerMember.name) ownerMember.name = String(owner.name || '').trim();
+      if (!ownerMember.avatar) ownerMember.avatar = abs(owner.face || '');
+      if (!ownerMember.role) ownerMember.role = T('uploader','UP主');
+    } else if (ownerMid) {
+      members.unshift({
+        mid: ownerMid,
+        name: String(owner.name || '').trim(),
+        role: T('uploader','UP主'),
+        href: `https://space.bilibili.com/${ownerMid}`,
+        avatar: abs(owner.face || ''),
+      });
+    }
+    const primaryMember = members.find(member => ownerMid && member.mid === ownerMid) || members.find(member => /UP主|投稿者/.test(member.role)) || members[0] || null;
+    const primaryMid = ownerMid || primaryMember && primaryMember.mid || '';
     const actionNode = (selectors) => queryFirst(doc, selectors);
     const actionText = (selectors) => text(queryFirst(doc, selectors));
     const actionActive = (node) => {
@@ -102,19 +139,23 @@
     const coinCount = actionText(['.video-toolbar-container .video-coin-info','.video-coin-info']);
     const favoriteCount = actionText(['.video-toolbar-container .video-fav-info','.video-fav-info']);
     const shareCount = actionText(['.video-toolbar-container .video-share-info-text','.video-toolbar-container .video-share-info','.video-share-info-text','.video-share-info']);
-    const creatorHref = creatorAnchor ? abs(creatorAnchor.href || creatorAnchor.getAttribute('href')) : (owner.mid ? `https://space.bilibili.com/${owner.mid}` : '');
+    const creatorHref = creatorAnchor ? abs(creatorAnchor.href || creatorAnchor.getAttribute('href')) : (primaryMid ? `https://space.bilibili.com/${primaryMid}` : '');
     const followNode = actionNode(['.up-info-container .follow-btn','.upinfo-btn-panel .follow-btn','.up-panel-container .follow-btn','.bili-follow-btn','button[class*="follow"]']);
     const followText = text(followNode);
     const following = Boolean(followNode && (/following|followed|is-follow|following-btn/i.test(String(followNode.className || '')) || /已关注|取消关注/.test(followText)));
+    const followers = followText.match(/(?:关注|Follow)\s*(\d+(?:[.,]\d+)*(?:[万亿KMB])?)$/i)?.[1] || '';
     return {
       title: bridgeVideo && bridgeVideo.title || (titleNode && (titleNode.getAttribute('title') || text(titleNode))) || document.title.replace(/_哔哩哔哩.*$/,'').trim(),
       description: bridgeVideo && bridgeVideo.desc || text(descNode),
       meta: stat.view ? `${Data.compactNumber(stat.view)}${T('views','播放')}` : text(statNode),
       creator: {
-        name: owner.name || text(creatorAnchor) || T('uploader','UP主'),
+        name: owner.name || primaryMember && primaryMember.name || text(creatorAnchor) || T('uploader','UP主'),
+        mid: primaryMid,
         href: creatorHref,
-        avatar: owner.face || imageSource(avatar),
+        avatar: owner.face || primaryMember && primaryMember.avatar || imageSource(avatar),
         following,
+        followers,
+        members,
       },
       actions: {
         like: { count: likeCount || (stat.like ? Data.compactNumber(stat.like) : ''), active: actionActive(likeNode) },
@@ -128,7 +169,7 @@
     return queryFirst(doc, ['#bilibili-player','.bpx-player-container','#bilibili-player-wrap','.bilibili-player']);
   }
   function extractCurrentUser(doc = document) {
-    const avatar = queryFirst(doc, ['.header-avatar-wrap img','.bili-avatar-img','.header-entry-mini img']);
+    const avatar = queryFirst(doc, ['.header-avatar-wrap img','.bili-header .header-avatar img','.header-entry-mini a[href*="space.bilibili.com"] img']);
     const link = avatar && avatar.closest('a[href*="space.bilibili.com"]');
     const mid = link && String(link.href).match(/space\.bilibili\.com\/(\d+)/);
     return { mid: mid ? mid[1] : '', name: avatar && (avatar.alt || avatar.title) || '', face: imageSource(avatar) };

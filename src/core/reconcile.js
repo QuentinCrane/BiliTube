@@ -69,6 +69,7 @@
         if(!node)node=next;
         used.add(node);place(parent,node,cursor);track(node);
         if(node!==next){
+          if(next.__btSearchSource)node.__btSearchSource=next.__btSearchSource;
           if(node.nodeType===3){if(node.nodeValue!==next.nodeValue)node.nodeValue=next.nodeValue;}
           else if(node.__btCardSignature&&node.__btCardSignature===next.__btCardSignature){/* unchanged card */}
           else if(node.__btMediaKey&&node.__btMediaKey===next.__btMediaKey){/* retain image and playing preview */}

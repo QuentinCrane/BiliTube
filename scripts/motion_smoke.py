@@ -1,8 +1,7 @@
 """Real-Chromium smoke check for the local card FLIP.
 
-Runs the shared UI fixture with `?probe=flip`, which re-renders the same home
-route in reverse order and records how many cards were inverted. The result is
-read back from `data-bt-metrics` so the check needs no driver dependency.
+Runs the shared UI fixture with `?probe=flip`. The browser's animation
+timeline advances normally while the fixture measures card reordering.
 
 Usage:
     python scripts/motion_smoke.py
@@ -12,13 +11,11 @@ from __future__ import annotations
 
 import argparse
 import base64
-import html
 import json
 import os
-import re
-import subprocess
-import tempfile
 from pathlib import Path
+
+from playwright.sync_api import sync_playwright
 
 from ui_preview import DEFAULT_BROWSER, ROOT, build_page
 
@@ -41,7 +38,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--browser', default=os.environ.get('BROWSER_EXECUTABLE', DEFAULT_BROWSER))
     parser.add_argument('--tag', default='motion')
-    parser.add_argument('--wait', type=int, default=6000)
+    parser.add_argument('--wait', type=int, default=10000, help='fixture completion timeout in ms')
     parser.add_argument('--out', default=str(ROOT / 'output' / 'ui-preview'))
     args = parser.parse_args()
 
@@ -50,23 +47,23 @@ def main() -> None:
     page = out_dir / 'fixture.html'
     build_page(ROOT, page)
 
-    profile = Path(tempfile.gettempdir()) / 'bilitube-ui-preview-profile'
-    profile.mkdir(parents=True, exist_ok=True)
     url = f'{page.as_uri()}?scenario=home&theme=light&probe=flip'
-    command = [
-        args.browser, '--headless=new', '--disable-gpu', '--no-sandbox',
-        f'--user-data-dir={profile}', f'--virtual-time-budget={args.wait}', '--dump-dom', url,
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=240)
-    dom = result.stdout
-    error = re.search(r'data-bt-error="([^"]*)"', dom)
-    if error:
-        raise SystemExit(f'page error: {html.unescape(error.group(1))[:800]}')
-    encoded = re.search(r'data-bt-metrics="([^"]+)"', dom)
-    if not encoded:
-        raise SystemExit(f'no metrics recorded\n{dom[:1200]}')
-    metrics = json.loads(base64.b64decode(html.unescape(encoded.group(1))).decode('utf-8'))
-    metrics['measuredAt'] = f'{Path(args.browser).name} headless, fixture home grid (12 cards)'
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(executable_path=args.browser, headless=True)
+        tab = browser.new_page(viewport={'width': 1280, 'height': 900}, reduced_motion='no-preference')
+        tab.goto(url, wait_until='domcontentloaded')
+        result = tab.wait_for_function(
+            """() => {
+              const node = document.querySelector('[data-bt-metrics],[data-bt-error]');
+              return node && {metrics:node.dataset.btMetrics,error:node.dataset.btError};
+            }""",
+            timeout=args.wait,
+        ).json_value()
+        if result.get('error'):
+            raise SystemExit(f'page error: {result["error"][:800]}')
+        metrics = json.loads(base64.b64decode(result['metrics']).decode('utf-8'))
+        metrics['measuredAt'] = f'{Path(args.browser).name} {browser.version} headless, fixture home grid (12 cards)'
+        browser.close()
     (out_dir / 'motion-metrics.json').write_text(json.dumps(metrics, indent=2, ensure_ascii=False), encoding='utf-8')
 
     failures = []

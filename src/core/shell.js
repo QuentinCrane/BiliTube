@@ -10,21 +10,52 @@
     // still renders identical DOM, it just skips the transition polish.
     const motion = options.motion || null;
     let root = null, outlet = null, callbacks = null, chromeData = {}, previousRoute = null, previousPayload = null, transitionTimer = null, drawer = null;
+    let homeResizeObserver = null, homeLayoutFrame = null;
+    let compactGuide = null;
+    const onGuideWidthChange = event => { if (!event.matches) drawer?.close(); };
     const reducedMotion = () => Boolean(doc.defaultView && doc.defaultView.matchMedia && doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches);
     // One decision point for every animation the shell starts.
     function canAnimate(reason, extra = {}) {
       if (motion) return motion.allowed(reason, { strategy:'replace', ...extra });
       return !reducedMotion();
     }
+    function stopHomeLayout() {
+      if(homeResizeObserver)homeResizeObserver.disconnect();
+      if(homeLayoutFrame!==null)doc.defaultView.cancelAnimationFrame(homeLayoutFrame);
+      homeResizeObserver=null;homeLayoutFrame=null;
+    }
+    function observeHomeLayout(payload) {
+      if(payload.route!=='home'||!payload.shelves?.length||!payload.videos?.length){stopHomeLayout();return;}
+      const view=doc.defaultView;
+      if(homeResizeObserver||typeof view?.ResizeObserver!=='function')return;
+      homeResizeObserver=new view.ResizeObserver(([entry])=>{
+        if(!entry.contentRect.width||homeLayoutFrame!==null)return;
+        homeLayoutFrame=view.requestAnimationFrame(()=>{
+          homeLayoutFrame=null;
+          const grid=outlet.querySelector('.bt-home-grid');
+          const tracks=grid&&view.getComputedStyle(grid).gridTemplateColumns;
+          // Resolved tracks reflect the actual grid width, including the guide and density.
+          if(!tracks?.endsWith('px'))return;
+          const columns=tracks.split(' ').length;
+          if(columns!==previousPayload.homeColumns)render('home',{...previousPayload,homeColumns:columns,append:false});
+        });
+      });
+      homeResizeObserver.observe(outlet);
+    }
     function ensure(data={}, nextCallbacks={}) {
       callbacks = nextCallbacks; chromeData = data;
       if (root && root.isConnected) return root;
+      if (root) destroy();
+      compactGuide = doc.defaultView?.matchMedia?.('(max-width:1120px)') || null;
+      compactGuide?.addEventListener?.('change', onGuideWidthChange);
       root = UI.e('div','bt-root');root.id='bilitube-root';root.dataset.btTheme='light';
       const header=UI.createTopbar(data,nextCallbacks);const body=UI.e('div','bt-body');const sidebar=UI.createSidebar(data,nextCallbacks);outlet=UI.e('main','bt-main');outlet.id='bilitube-outlet';body.append(sidebar,outlet);root.append(header,body);doc.body.append(root);return root;
     }
     function render(route,data={}) {
       if (!root) ensure(data,callbacks||{});
       const payload={...data,route};
+      if(route==='home')payload.homeColumns??=previousPayload?.homeColumns??3;
+      observeHomeLayout(payload);
       outlet.setAttribute('aria-busy',String(Boolean(data.loading||data.refreshing)));
       if(data.append&&previousRoute===route&&UI.appendFeed){
         // Pagination reads as "the list grew", never as "the page re-entered".
@@ -36,7 +67,7 @@
       }
       if(Reconcile&&previousRoute===route&&previousPayload&&(previousPayload.renderKey||previousPayload.href)===(payload.renderKey||payload.href)&&previousPayload.mid===payload.mid){
         // Keyed reconcile: measure visible cards, apply, then invert-and-play.
-        const frame=motion?motion.measure(outlet):null;
+        const frame=motion&&payload.homeColumns===previousPayload.homeColumns?motion.measure(outlet):null;
         const hooks=frame&&motion?{beforeApply:()=>motion.prepare(),afterApply:()=>motion.play(frame)}:null;
         const fresh=UI.e('main','bt-main');
         const staging={...callbacks,staging:true,reuseCard:Reconcile.createReuse(outlet),bindPreview:(card,item,host)=>{card.__btPendingPreview={item,host};}};
@@ -52,6 +83,7 @@
       if(motion) motion.cancel(); // a full replacement invalidates any pending flip
       if(callbacks&&callbacks.beforeRender)callbacks.beforeRender();
       outlet.replaceChildren();
+      root.dataset.route=route;
       outlet.dataset.route=route;
       renderContent(outlet,route,payload,callbacks);
       if(UI.updateFeedStatus)UI.updateFeedStatus(outlet,payload,callbacks);
@@ -72,7 +104,7 @@
       else if(route==='dynamic')UI.renderDynamic(target,payload,handlers);
       else if(route==='watchlater')UI.renderWatchLater(target,payload,handlers);
       else if(route==='favorites')UI.renderFavorites(target,payload,handlers);
-      else if(route==='space-home'||route==='space-upload')UI.renderSpace(target,payload,handlers);
+      else if(route==='space-home'||route==='space-upload'||route==='space-following'||route==='space-fans')UI.renderSpace(target,payload,handlers);
     }
     function updateTheme(theme){if(root)root.dataset.btTheme=theme;doc.documentElement.dataset.btTheme=theme;}
     function updateChrome(data){chromeData={...chromeData,...data};if(root)UI.updateChrome(root,chromeData,callbacks||{});if(drawer)UI.updateChrome(drawer.backdrop,chromeData,callbacks||{});}
@@ -91,14 +123,25 @@
       side.classList.toggle('is-collapsed',Boolean(value));
     }
     function toggleSidebar(){
-      if(root&&doc.defaultView&&doc.defaultView.matchMedia('(max-width:1120px)').matches){
+      if(drawer?.isOpen()){drawer.close();return true;}
+      if(root&&compactGuide?.matches){
         if(!drawer){drawer=UI.createSidebarDrawer(chromeData,callbacks||{});root.append(drawer.backdrop);}
         drawer.toggle();return true;
       }
       const side=root&&root.querySelector('[data-role="sidebar"]');if(side)side.classList.toggle('is-collapsed');return false;
     }
-    function setLoading(){if(outlet)outlet.setAttribute('aria-busy','true');const target=outlet&&outlet.querySelector('[data-bt-feed]');if(target&&UI.setFeedStatus)UI.setFeedStatus(target,true,true);}
-    function destroy(){if(transitionTimer){clearTimeout(transitionTimer);transitionTimer=null;}if(drawer)drawer.close();drawer=null;if(motion)motion.cancel();if(root)root.remove();root=null;outlet=null;previousRoute=null;previousPayload=null;}
+    function setLoading(){if(previousPayload)previousPayload.loading=true;if(outlet)outlet.setAttribute('aria-busy','true');const target=outlet&&outlet.querySelector('[data-bt-feed]');if(target&&UI.setFeedStatus)UI.setFeedStatus(target,true,true);}
+    function destroy(){
+      stopHomeLayout();
+      compactGuide?.removeEventListener?.('change', onGuideWidthChange);
+      compactGuide = null;
+      if(transitionTimer){clearTimeout(transitionTimer);transitionTimer=null;}
+      if(drawer)drawer.close();
+      drawer=null;
+      if(motion)motion.cancel();
+      if(root)root.remove();
+      root=null;outlet=null;previousRoute=null;previousPayload=null;
+    }
     return { ensure, render, setLoading, updateTheme, updateChrome, setCollapsed, toggleSidebar, destroy, getRoot:()=>root };
   }
   return { createController };

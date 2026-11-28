@@ -158,14 +158,27 @@ def main():
         page.evaluate(r"""() => {
           shell.destroy();preview.destroy();
           document.body.innerHTML='<div id="app"><div class="video-container-v1"><div class="left-container"><div id="playerWrap"><div class="bpx-player-container" data-screen="normal"><div id="danmaku"></div></div></div><div class="video-info-container"><h1>Fixture</h1></div><div id="arc_toolbar_report"></div><div id="comment-module"></div></div><div class="right-container"><div class="right-container-inner"><div class="recommend-list-v1"></div></div></div></div></div>';
+          const player=document.querySelector('#playerWrap'), NativeObserver=window.MutationObserver;
+          window.__playerRecords=0;
+          window.MutationObserver=class extends NativeObserver {
+            constructor(callback){
+              super((records,observer)=>{
+                for(const record of records)if(record.type==='childList'&&player.contains(record.target))++window.__playerRecords;
+                callback(records,observer);
+              });
+            }
+          };
           window.watch=BiliTubeWatch.createDecorator(document);watch.mount({}, {canDecorateAuthor:()=>false},'light',{});
+          window.MutationObserver=NativeObserver;
         }""")
         page.wait_for_timeout(250)
         report['watch'] = page.evaluate(r"""async () => {
           const host=document.getElementById('danmaku');
           const nodes=Array.from({length:200},()=>document.createElement('span'));
-          counts.queries=0;host.append(...nodes);await new Promise(resolve=>setTimeout(resolve,0));
-          const playerQueries=counts.queries;
+          counts.queries=0;window.__playerRecords=0;
+          for(const node of nodes)host.append(node);
+          await new Promise(resolve=>setTimeout(resolve,0));
+          const playerQueries=counts.queries,playerMutationRecords=window.__playerRecords;
           // Comments often arrive as many siblings in one observer delivery.
           // Count the work for the entire batch, including a late region that
           // still needs to be discovered while the comment nodes are processed.
@@ -182,6 +195,22 @@ def main():
           const info=document.querySelector('.video-info-container');info.className='video-info-container';
           await new Promise(resolve=>setTimeout(resolve,0));
           if(!info.classList.contains('bt-native-watch-info'))throw Error('Lost info marker');
+          const marker='bt-native-watch-player-host';
+          const player=document.querySelector('#playerWrap');
+          const nativeClass=player.className.split(/\s+/).filter(name=>name!==marker).join(' ');
+          const classRewritesBeforeTimer=await new Promise(resolve=>{
+            let rewrites=0;
+            const native=new MutationObserver(()=>{
+              if(rewrites>=256 || !player.classList.contains(marker))return;
+              rewrites++;
+              player.className=nativeClass;
+            });
+            native.observe(player,{attributes:true,attributeFilter:['class']});
+            setTimeout(()=>{native.disconnect();resolve(rewrites);},0);
+            player.className=nativeClass;
+          });
+          await new Promise(resolve=>requestAnimationFrame(resolve));
+          const classRecovered=player.classList.contains(marker);
           // Replacing the native app must reattach observation to the new
           // tree, including after a native wide-player round trip.
           const replacement=document.createElement('div');replacement.id='app';
@@ -198,7 +227,8 @@ def main():
           replacement.querySelector('.right-container-inner').append(late);
           await new Promise(resolve=>setTimeout(resolve,0));
           const observedAfterReplacement=late.classList.contains('bt-native-watch-related');
-          watch.destroy();return {playerMutationQueries:playerQueries,commentBatchQueries,lateRegions:true,classRestoration:true,
+          watch.destroy();return {playerMutationQueries:playerQueries,playerMutationRecords,commentBatchQueries,lateRegions:true,classRestoration:true,
+            classRewritesBeforeTimer,classRecovered,
             replacementReady,wide,normal,observedAfterReplacement};
         }""")
         assert not errors, errors
@@ -215,17 +245,43 @@ def main():
           await new Promise(resolve=>setTimeout(resolve,0));const ownMutationQueries=counts.queries;
           const late=document.createElement('section');late.innerHTML='<div class="bili-header-v2"></div>';document.body.append(late);
           await new Promise(resolve=>setTimeout(resolve,0));
-          const lateHidden=late.firstChild.style.display==='none';adapter.restore();
-          const restored=nativeHeader.style.display===''&&nativeHeader.style.color==='red'&&late.firstChild.style.display==='';
+          const lateHidden=getComputedStyle(late.firstChild).display==='none';adapter.restore();
+          const restored=getComputedStyle(nativeHeader).display!=='none'&&nativeHeader.style.color==='red'&&getComputedStyle(late.firstChild).display!=='none';
           return {created,drawerRetained,focusRetained,ownMutationQueries,lateHidden,restored};
+        }""")
+        report['sidebar'] = page.evaluate(r"""async () => {
+          const sidebar=BiliTubeUI.createSidebar({route:'home'});
+          sidebar.style.height='160px';
+          const scroller=sidebar.querySelector('.bt-sidebar-scroll');
+          const scrollHeight=Object.getOwnPropertyDescriptor(Element.prototype,'scrollHeight');
+          let reads=0;
+          Object.defineProperty(Element.prototype,'scrollHeight',{
+            ...scrollHeight,get(){if(this===scroller)reads++;return scrollHeight.get.call(this);}
+          });
+          try {
+            document.body.append(sidebar);
+            await new Promise(resolve=>setTimeout(resolve,0));
+            const initialReads=reads;
+            for(const type of ['wheel','touchmove','scroll','scroll']) scroller.dispatchEvent(new Event(type));
+            await new Promise(resolve=>requestAnimationFrame(resolve));
+            const revealed=sidebar.classList.contains('is-scrolling');
+            return {initialReads,scrollReads:reads-initialReads,revealed};
+          } finally {
+            Object.defineProperty(Element.prototype,'scrollHeight',scrollHeight);
+            sidebar.remove();
+          }
         }""")
         if not args.measure_only:
             assert report['loadedThumbnailAnimations']==0, 'Loaded thumbnails still animate invisibly'
             assert report['watch']['playerMutationQueries']==0, 'Player-only changes triggered region scans'
+            assert report['watch']['playerMutationRecords']==0, 'Watch received record deliveries from inside the player'
             assert report['watch']['commentBatchQueries']<=250, 'Comment batch triggered excessive region queries'
+            assert report['watch']['classRewritesBeforeTimer']<5 and report['watch']['classRecovered'], report['watch']
             assert all(report['watch'][key] for key in ['replacementReady','wide','normal','observedAfterReplacement']), report['watch']
             assert report['adapter']==dict(created=0,drawerRetained=True,focusRetained=True,ownMutationQueries=0,lateHidden=True,restored=True), report['adapter']
-        report['checks'].append('Watch ignores player churn while discovering late regions and restoring Vue class changes')
+            assert report['sidebar']==dict(initialReads=0,scrollReads=1,revealed=True), report['sidebar']
+        report['checks'].append('Watch ignores player churn, discovers late regions and yields when the page rewrites restored classes')
+        report['checks'].append('The sidebar measures its scroll thumb only on interaction, at most once per frame')
         # Measure the real shell with motion enabled, not only the no-motion
         # reconcile fixture above. A page append must keep existing media and
         # animate only newly inserted cards.

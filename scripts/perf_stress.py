@@ -291,6 +291,9 @@ SCENARIOS = r"""() => {
       await flush();
       samples.push(stats(start, readCounts()));
       if (!info.classList.contains('bt-native-watch-info')) throw Error('Lost info marker');
+      // Exercise distinct native renders. Multiple writes within one frame
+      // are allowed to share a deferred class repair.
+      await new Promise(resolve => requestAnimationFrame(resolve));
     }
     watch.destroy();
     return {samples};

@@ -25,12 +25,12 @@ BiliTube owns the outer shell, page composition, theme tokens, card presentation
 ```text
 manifest.json
 ├── page/bridge.js                 MAIN world: observe SPA navigation and native state
+├── page/comment-decorations.js    MAIN world: optional scoped styles for native comments
 ├── page/preflight.js               document_start: reserve Watch geometry early
 ├── styles/preflight.css            early route/watch geometry
 ├── styles/core.css                 theme tokens and page/watch decoration
 ├── core/policy.js                  URL -> route + strategy
 ├── core/theme.js                   theme resolution
-├── core/cache.js                   in-memory request cache helpers
 ├── core/preview-model.js           preview seek math
 ├── core/api-client.js              content -> service worker message client
 ├── core/data.js                    Bilibili payload normalization
@@ -43,6 +43,7 @@ manifest.json
 ├── core/shell.js                   persistent BiliTube shell and route outlet
 ├── core/native-adapter.js          outer adaptation for complex native pages
 ├── core/player-ambient.js          blurred background for player margins
+├── core/native-overlay.js          full-viewport native layer (lightbox) detection
 ├── core/watch.js                   native Watch discovery and decoration
 └── core/app.js                     runtime state, route mount and API orchestration
 
@@ -61,7 +62,7 @@ options/options.js                  chrome.storage.local persistence
 6. A `replace` page uses `shell.ensure()` once and renders its route into the persistent outlet. `decorate` and `adapt` keep the native page in place and add only the required outer layer.
 7. Navigation and settings changes repeat the lifecycle. Late API responses are ignored when their generation, URL or request sequence no longer matches the active page.
 
-The important boundary is that “render again” must not mean “let old observers and async responses continue to own the removed DOM”. Every Shell render calls the `beforeRender` callback, which releases Hover Preview bindings before the outlet is replaced.
+A full outlet replacement releases preview bindings before removing the old DOM. Same-route updates reuse connected cards and prune bindings for removed nodes.
 
 ## Route strategies
 
@@ -89,7 +90,7 @@ Bilibili API endpoints
 background response -> Data.normalize* -> app state -> UI renderer
 ```
 
-The service worker handles normal API calls. A narrow page-origin fallback supports follow and Watch Later when the worker cannot use the site's credentials. WBI-capable requests prefer the signed endpoint and keep a legacy endpoint fallback where the implementation provides one. Short-lived responses are cached in memory to avoid duplicate requests while a page is active.
+The service worker handles normal API calls. Page-origin requests support following and Watch Later when credentials fail and preserve native access results for Space follower and following lists. Worker and page fetches use deadlines. WBI-capable requests prefer the signed endpoint and use the legacy endpoint where available. Short-lived responses share in-memory cache entries.
 
 The content runtime treats normalized data as the UI contract. Renderers should not reach into raw Bilibili response shapes or assume that one API field is always present.
 
@@ -137,7 +138,7 @@ The following are deliberately outside BiliTube ownership:
 - Bilibili player element and player controls.
 - Bilibili title/business information that owns its own events.
 - `#arc_toolbar_report` / native toolbar and its popovers.
-- Bilibili description and comment roots, including comment Shadow DOM.
+- Bilibili description and comment rendering. The optional comment setting adds scoped styles to open comment shadow roots.
 - Native related-video cards and their anchor elements.
 
 The CSS may change order, width, gap, radius and typography at the outer layout level. It must not use `display: contents` on the core left/right layout boxes, move native nodes to synthetic slots, or synthesize click/pointer events for native actions.
@@ -178,7 +179,7 @@ There is at most one active Hover Preview session. `core/preview.js` owns:
 - pause, source cleanup and DOM removal;
 - unbinding when a card or route disappears.
 
-Normal thumbnail links remain clickable because the preview layer is pointer-transparent except for its own seek rail. `beforeRender` calls `preview.destroy()` before route content is removed so observers do not retain detached cards.
+Normal thumbnail links remain clickable because the preview layer only accepts pointer input on the seek rail. The poster stays visible until the video begins playing. The worker prefers a silent AVC video source and supplies a mirror when available. Watch recommendations use the same preview when Bilibili's own preview has yet to start.
 
 ## Message boundaries
 
@@ -187,7 +188,7 @@ The main message channels are intentionally small:
 | Source/type | Purpose |
 | --- | --- |
 | `bilitube-api` | Content runtime asks the service worker for Bilibili data |
-| `bilitube-control` | Content runtime asks the service worker to open the options page |
+| `bilitube-control` | Open the options page and serialize settings field updates |
 | `bilitube-bridge-core` | MAIN-world bridge and isolated-world core exchange navigation/state/write results |
 
 When adding a message, define its payload, failure response and lifecycle cancellation behavior. Do not add a broad page-world bridge for ordinary navigation or for native Watch interactions.

@@ -19,10 +19,15 @@
 
     if (hostname === 'www.bilibili.com' || hostname === 'bilibili.com') {
       if (pathname === '/' || pathname === '') return { route: 'home', strategy: 'replace' };
-      if (/^\/dynamic(?:\/|$)/.test(pathname)) return { route: 'dynamic', strategy: 'replace' };
-      if (/^\/video\/BV[0-9A-Za-z]+/.test(pathname)) return { route: 'watch', strategy: 'decorate' };
+      if (/^\/dynamic\/?$/.test(pathname)) return { route: 'dynamic', strategy: 'replace' };
+      if (/^\/video\/(?:BV[0-9A-Za-z]+|av\d+)\/?$/.test(pathname)) return { route: 'watch', strategy: 'decorate' };
       if (/^\/(?:history|account\/history)(?:\/|$)/.test(pathname)) return { route: 'history', strategy: 'adapt' };
-      if (/^\/watchlater(?:\/|$)/.test(pathname) || /^\/list\/watchlater(?:\/|$)/.test(pathname)) return params.get('bvid') || params.get('aid') ? { route: 'playlist-watch', strategy: 'adapt' } : { route: 'watchlater', strategy: 'replace' };
+      if (/^\/(?:list\/)?watchlater(?:\/|$)/.test(pathname)) {
+        const listRoot=/^\/(?:list\/)?watchlater\/?$/.test(pathname);
+        const hashPlayer=/^#\/(?:av\d+|BV[0-9A-Za-z]+)(?:[/?]|$)/i.test(locationLike.hash||'');
+        return !listRoot || hashPlayer || params.get('bvid') || params.get('aid')
+          ? {route:'playlist-watch',strategy:'adapt'} : {route:'watchlater',strategy:'replace'};
+      }
       if (/^\/(?:medialist\/play\/ml|list\/ml)/.test(pathname)) return { route: 'playlist-watch', strategy: 'adapt' };
       if (/^\/cheese\/play\//.test(pathname)) return { route: 'course-watch', strategy: 'adapt' };
       if (/^\/festival\//.test(pathname)) return { route: 'native-content', strategy: 'adapt' };
@@ -39,6 +44,8 @@
       const nativeFilter = ['tids','tid','pubtime_begin_s','pubtime_end_s','category_id','user_type','order_sort'].some(key => params.get(key) && params.get(key) !== '0');
       const order = params.get('order'), duration = params.get('duration');
       const videoPath = /^\/video\/?$/.test(pathname);
+      const page = params.get('page');
+      if (page && (!/^\d+$/.test(page) || Number(page) < 1 || Number(page) > 50)) return { route: 'search-native', strategy: 'adapt' };
       if (nativeFilter || order && (videoPath ? !['totalrank','click','pubdate','dm','stow','scores'].includes(order) : true) || duration && duration !== '0' && (!videoPath || !/^[1-4]$/.test(duration))) return { route: 'search-native', strategy: 'adapt' };
       if (/^\/(?:|all)\/?$/.test(pathname)) return { route: 'search-all', strategy: 'replace' };
       if (/^\/video\/?$/.test(pathname)) return { route: 'search-video', strategy: 'replace' };
@@ -49,13 +56,22 @@
     }
 
     if (hostname === 'space.bilibili.com') {
-      const match = pathname.match(/^\/(\d+)(?:\/([^/?#]+))?\/?/);
+      const match = pathname.match(/^\/(\d+)(?:\/([^/?#]+))?(?:\/([^/?#]+))?\/?$/);
       if (!match) return { route: 'space-native', strategy: 'adapt' };
       const mid = match[1];
       const sub = String(match[2] || '').toLowerCase();
-      if (!sub || sub === 'home') return { route: 'space-home', strategy: 'replace', mid };
-      if (sub === 'upload' || sub === 'video') return { route: 'space-upload', strategy: 'replace', mid };
-      if (sub === 'favlist') return params.get('ftype') && params.get('ftype') !== 'create' ? { route: 'space-favlist', strategy: 'adapt', mid } : { route: 'favorites', strategy: 'replace', mid };
+      const subPage = String(match[3] || '').toLowerCase();
+      if (!sub || sub === 'home' && !subPage) return { route: 'space-home', strategy: 'replace', mid };
+      if (sub === 'upload' || sub === 'video') {
+        const videoTab = !subPage || sub === 'upload' && subPage === 'video';
+        const filtered = params.get('keyword') || (params.get('tid') || '0') !== '0' ||
+          (params.get('pn') || '1') !== '1' || (params.get('page') || '1') !== '1' ||
+          (params.get('order') || 'pubdate') !== 'pubdate';
+        return { route: 'space-upload', strategy: videoTab && !filtered ? 'replace' : 'adapt', mid };
+      }
+      if (sub === 'fans' && subPage === 'follow') return { route: 'space-following', strategy: 'replace', mid };
+      if (sub === 'fans' && subPage === 'fans') return { route: 'space-fans', strategy: 'replace', mid };
+      if (sub === 'favlist' && !subPage) return params.get('ftype') && params.get('ftype') !== 'create' ? { route: 'space-favlist', strategy: 'adapt', mid } : { route: 'favorites', strategy: 'replace', mid };
       return { route: `space-${sub}`, strategy: 'adapt', mid };
     }
 

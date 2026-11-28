@@ -8,11 +8,16 @@
     const i18n = typeof globalThis !== 'undefined' && globalThis.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
   };
+  const FIRST_FRAME_TIMEOUT = 4000;
+  const STREAM_TTL = 150000;
+  const MISSING_STREAM_TTL = 30000;
+
   function createController(options = {}) {
     const requestMedia = options.requestMedia || (() => {});
     const getDelay = options.getDelay || (() => 500);
     const shouldRetain = options.shouldRetain || (() => false);
     const cached = new Map();
+    const loading = new Set();
     let active = null;
     const offscreen = new WeakSet();
     const bindings = new Map();
@@ -32,30 +37,48 @@
 
     function cleanupActive() {
       if (!active) return;
+      const session = active;
+      active = null;
       if(doc)doc.removeEventListener('visibilitychange',onVisibilityChange);
       if(typeof document!=='undefined')document.removeEventListener('pointermove',trackPointer,true);
-      if (active.timer) clearTimeout(active.timer);
-      if (active.leaveTimer) clearTimeout(active.leaveTimer);
-      if (active.video) {
-        try { active.video.pause(); } catch {}
-        active.video.removeAttribute('src');
-        try { active.video.load(); } catch {}
-      }
-      if (active.layer && active.layer.remove) active.layer.remove();
-      if (active.host && active.host.classList) active.host.classList.remove('bt-preview-active');
-      active = null;
+      clearTimeout(session.timer);
+      clearTimeout(session.leaveTimer);
+      if (session.nativePlaying) session.host.removeEventListener('playing', session.nativePlaying, true);
+      releaseMedia(session);
     }
 
-    function mountMedia(session, url) {
+    function releaseMedia(session) {
+      const { video, layer, host } = session;
+      if (!video) return;
+      clearTimeout(session.firstFrameTimer);
+      session.firstFrameTimer = null;
+      session.video = null;
+      session.layer = null;
+      video.pause();
+      video.removeAttribute('src');
+      video.load();
+      layer.remove();
+      host.classList.remove('bt-preview-active');
+    }
+
+    function nativeIsPlaying(session) {
+      const video = session.nativeMedia?.();
+      return Boolean(video && video.readyState >= 2 && !video.paused && !video.ended);
+    }
+
+    function mountMedia(session, url, backupUrl = '') {
       if (!session || active !== session || !url) return;
+      if (session.host.isConnected === false || nativeIsPlaying(session)) { cleanupActive(); return; }
       const layer = document.createElement('div');
       layer.className = 'bt-preview-layer';
+      layer.hidden = true;
       const video = document.createElement('video');
       video.className = 'bt-preview-video';
       video.muted = true; video.autoplay = true; video.loop = true; video.playsInline = true; video.preload = 'metadata';
 
       const progress = document.createElement('div');
       progress.className = 'bt-preview-progress';
+      progress.tabIndex = 0;
       progress.setAttribute('role', 'slider');
       progress.setAttribute('aria-label', T('preview_progress','预览进度'));
       progress.setAttribute('aria-valuemin', '0');
@@ -68,7 +91,13 @@
 
       session.host.append(layer);
       session.layer = layer; session.video = video;
-      session.host.classList.add('bt-preview-active');
+      video.addEventListener('playing', () => {
+        if (active !== session || session.video !== video) return;
+        clearTimeout(session.firstFrameTimer);
+        session.firstFrameTimer = null;
+        layer.hidden = false;
+        session.host.classList.add('bt-preview-active');
+      }, { once: true });
       let dragging = false;
 
       function sync() {
@@ -103,46 +132,80 @@
       };
       progress.addEventListener('pointerup', endDrag);
       progress.addEventListener('pointercancel', endDrag);
+      progress.addEventListener('keydown', event => {
+        if (!Number.isFinite(video.duration) || !video.duration || event.altKey || event.ctrlKey || event.metaKey) return;
+        const positions = {ArrowLeft:video.currentTime-5,ArrowRight:video.currentTime+5,Home:0,End:video.duration};
+        if (!Object.hasOwn(positions,event.key)) return;
+        event.preventDefault(); event.stopPropagation();
+        video.currentTime=Math.max(0,Math.min(video.duration,positions[event.key]));
+        sync();
+      });
       progress.addEventListener('click', (event) => { event.preventDefault(); event.stopPropagation(); });
       video.addEventListener('timeupdate', sync);
       video.addEventListener('loadedmetadata', sync);
-      const fail = () => { if (active === session) cleanupActive(); };
+      const fail = () => {
+        if (active !== session || session.video !== video) return;
+        const current = cached.get(session.key);
+        if (current?.url === url) cached.set(session.key, backupUrl
+          ? { ...current, url:backupUrl, backupUrl:'' }
+          : { url:'', expiresAt:Date.now()+MISSING_STREAM_TTL });
+        if (!backupUrl || session.leaveTimer) { cleanupActive(); return; }
+        releaseMedia(session);
+        mountMedia(session, backupUrl);
+      };
       video.addEventListener('error', fail, { once: true });
+      session.firstFrameTimer = setTimeout(fail, FIRST_FRAME_TIMEOUT);
       video.src = url;
       const p = video.play();
-      if (p && typeof p.catch === 'function') p.catch(fail);
+      if (p && typeof p.catch === 'function') p.catch(error => {
+        if (error?.name !== 'NotAllowedError') fail();
+        else if (active === session && session.video === video) cleanupActive();
+      });
     }
 
-    function begin(id, host, card, event) {
+    function begin(id, host, card, event, options) {
       if(doc&&doc.hidden)return;
       if(active&&active.card===card){if(active.leaveTimer){clearTimeout(active.leaveTimer);active.leaveTimer=null;}return;}
       cleanupActive();
-      const session = { id, host, card, timer: null, leaveTimer: null, layer: null, video: null };
+      const cid = Number(card.__btCardItem?.cid) || 0;
+      const key = JSON.stringify([id,cid]);
+      const session = { key, host, card, timer: null, leaveTimer: null, layer: null, video: null, nativeMedia:options.nativeMedia };
+      if (nativeIsPlaying(session)) return;
       if(event&&Number.isFinite(event.clientX))session.point={x:event.clientX,y:event.clientY};
       active = session;
+      if (session.nativeMedia) {
+        session.nativePlaying = event => {
+          if (active === session && event.target === session.nativeMedia()) cleanupActive();
+        };
+        host.addEventListener('playing', session.nativePlaying, true);
+      }
       if(doc)doc.addEventListener('visibilitychange',onVisibilityChange);
       if(typeof document!=='undefined')document.addEventListener('pointermove',trackPointer,{capture:true,passive:true});
       session.timer = setTimeout(() => {
         session.timer = null;
         if (active !== session) return;
-        const known = cached.get(id);
-        if (known && known.expiresAt > Date.now()) { cached.delete(id); cached.set(id,known); mountMedia(session, known.url); }
-        else {
-          const cid = Number(card && card.__btCardItem && card.__btCardItem.cid) || 0;
-          requestMedia(id, cid);
+        if (host.isConnected === false || nativeIsPlaying(session)) { cleanupActive(); return; }
+        const known = cached.get(key);
+        if (known && known.expiresAt > Date.now()) {
+          cached.delete(key); cached.set(key,known);
+          if(known.url)mountMedia(session,known.url,known.backupUrl);else cleanupActive();
+        } else if (!loading.has(key)) {
+          loading.add(key);
+          Promise.resolve(requestMedia(id,cid)).catch(()=>resolve(id,'',cid)).finally(()=>loading.delete(key));
         }
-      }, Math.max(0, Math.min(2000, Number(getDelay()) || 500)));
+      }, Math.min(2000, Math.max(Number(options.minDelay) || 0, Number(getDelay()) || 500)));
     }
 
-    function bind(card, item, host) {
+    function bind(card, item, host, options = {}) {
       if (!card || !item || !item.bvid || !host) return () => {};
       if(active&&active.card===card&&active.host!==host)cleanupActive();
       if (bindings.has(card)) bindings.get(card)();
       const id = String(item.bvid);
       if (observer) observer.observe(card);
       const enter = (event) => {
+        if(event?.pointerType==='touch')return;
         if (active && active.card === card && active.leaveTimer) { clearTimeout(active.leaveTimer); active.leaveTimer = null; return; }
-        if (!offscreen.has(card)) begin(id, host, card, event);
+        if (!offscreen.has(card)) begin(id, host, card, event, options);
       };
       const leave = () => {
         if (!active || active.card !== card) return;
@@ -151,38 +214,40 @@
         active.leaveTimer = setTimeout(() => { if (active && active.card === card && !shouldRetain()) cleanupActive(); }, 120);
       };
       const focusout = (event) => { if (!card.contains(event.relatedTarget)) leave(); };
+      const focusin = event => { if(event.target.matches?.(':focus-visible'))begin(id,host,card,event,options); };
+      const pointerleave = () => { if(!card.contains(doc?.activeElement))leave(); };
       card.addEventListener('pointerenter', enter);
-      card.addEventListener('pointerleave', leave);
+      card.addEventListener('pointerleave', pointerleave);
+      card.addEventListener('focusin', focusin);
       card.addEventListener('focusout', focusout);
       let bound = true;
       const unbind = () => {
         if (!bound) return;
         bound = false;
         card.removeEventListener('pointerenter', enter);
-        card.removeEventListener('pointerleave', leave);
+        card.removeEventListener('pointerleave', pointerleave);
+        card.removeEventListener('focusin', focusin);
         card.removeEventListener('focusout', focusout);
         if (observer) observer.unobserve(card);
         offscreen.delete(card);
         bindings.delete(card);
-        leave();
+        if (active?.card === card) cleanupActive();
       };
       bindings.set(card, unbind);
+      if (options.initialEvent) enter(options.initialEvent);
       return unbind;
     }
 
-    function resolve(id, url) {
-      const key = String(id);
-      if (url) {
-        // 150 s stays inside the shortest upstream TTL (playurl, 180 s) so a
-        // re-hover never trusts a URL the service worker already dropped.
-        cached.delete(key);cached.set(key, {url,expiresAt:Date.now()+150000});
-      } else {
-        // Remember "no preview for this video" briefly. Without it every hover
-        // would re-run the two-request lookup for the same dead id.
-        cached.delete(key);cached.set(key, {url:'',expiresAt:Date.now()+30000});
-      }
+    function resolve(id, url, cid=0, backupUrl='') {
+      const key = JSON.stringify([String(id),Number(cid)||0]);
+      if (url === backupUrl) backupUrl = '';
+      // Keep playable URLs within the worker's 180 s cache and avoid repeated reads for unavailable previews.
+      cached.delete(key);
+      cached.set(key, { url, backupUrl, expiresAt:Date.now() + (url ? STREAM_TTL : MISSING_STREAM_TTL) });
       while(cached.size>64)cached.delete(cached.keys().next().value);
-      if (active && active.id === key && !active.timer && !active.video && url) mountMedia(active, url);
+      if (active && active.key === key && !active.timer && !active.video) {
+        if(url)mountMedia(active,url,backupUrl);else cleanupActive();
+      }
     }
 
     function destroy() {

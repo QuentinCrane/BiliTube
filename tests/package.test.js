@@ -41,7 +41,7 @@ test('app guarantees passthrough cleanup and theme-only updates', () => {
 test('preflight only targets current replace routes, not watch or native history', () => {
   const src = read('src/page/preflight.js');
   assert.match(src, /replace/);
-  assert.match(src, /upuser\|bangumi\|media_ft/);
+  assert.match(src, /BiliTubePolicy\.resolve\(location\)/);
   assert.doesNotMatch(src, /\/video\//);
   assert.doesNotMatch(src, /history/);
 });

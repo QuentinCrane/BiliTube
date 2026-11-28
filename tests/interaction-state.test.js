@@ -26,6 +26,7 @@ class Element {
     };
   }
   append(...nodes) { for (const node of nodes) { node.parent = this; this.children.push(node); } }
+  get previousElementSibling() { return this.parent?.children[this.parent.children.indexOf(this)-1] || null; }
   replaceChildren(...nodes) { for (const child of this.children) child.isConnected = false; this.children = []; this.append(...nodes); }
   replaceWith(node) { const index = this.parent.children.indexOf(this); this.parent.children[index] = node; node.parent = this.parent; this.isConnected = false; }
   setAttribute(name, value) { this.attributes[name] = value; }
@@ -33,7 +34,7 @@ class Element {
   addEventListener(name, fn) { if (!this.listeners.has(name)) this.listeners.set(name, []); this.listeners.get(name).push(fn); }
   removeEventListener(name, fn) { this.listeners.set(name, (this.listeners.get(name) || []).filter(listener => listener !== fn)); }
   querySelector(selector) {
-    const matches = node => selector.startsWith('.') ? node.classList.contains(selector.slice(1)) : selector === '[data-role="header"]' ? node.dataset.role === 'header' : selector === '[data-role="sidebar"]' ? node.dataset.role === 'sidebar' : false;
+    const matches = node => selector.startsWith('.') ? node.classList.contains(selector.slice(1)) : selector === '[data-role="header"]' ? node.dataset.role === 'header' : selector === '[data-role="sidebar"]' ? node.dataset.role === 'sidebar' : node.tagName === selector;
     for (const child of this.children) { if (matches(child)) return child; const found = child.querySelector(selector); if (found) return found; }
     return null;
   }
@@ -148,33 +149,75 @@ test('empty search renders a useful landing instead of an API error', () => {
   assert.equal(outlet.querySelector('.bt-empty'),null);
 });
 
-function appHarness(url,fallback=[],initialSettings={},beforeBody=false) {
+test('dynamic filters show exactly one empty or loading state for the visible group',()=>{
+  const {ui}=uiHarness();
+  for(const [items,mode,loading] of [[[],'videos',true],[[{video:{title:'A',href:'https://www.bilibili.com/video/BVA'}}],'updates',false],[[{author:'A',text:'text'}],'videos',false]]){
+    const outlet=new Element('main');
+    ui.renderDynamic(outlet,{items,mode,loading},{});
+    assert.equal(outlet.children.filter(child=>child.classList.contains('bt-empty')).length,loading?0:1);
+    assert.equal(outlet.children.filter(child=>child.classList.contains('bt-loading-state')).length,loading?1:0);
+  }
+});
+
+test('appending mixed dynamics preserves both first cards and updates both group totals',()=>{
+  const {ui}=uiHarness(),outlet=new Element('main');
+  const video=id=>({video:{bvid:id,title:id,href:`https://www.bilibili.com/video/${id}`}}),post=id=>({id,text:id});
+  const previous={mode:'all',items:[video('BV1'),post('101')],hasMore:true};
+  ui.renderDynamic(outlet,previous,{});
+  const grid=outlet.querySelector('.bt-dynamic-video-grid'),feed=outlet.querySelector('.bt-dynamic-feed');
+  const firstVideo=grid.children[0],firstPost=feed.children[0];
+  const next={...previous,items:[...previous.items,post('102'),video('BV2')]};
+  assert.equal(ui.appendFeed(outlet,'dynamic',next,previous,{}).length,2);
+  assert.equal(grid.children[0],firstVideo);assert.equal(feed.children[0],firstPost);
+  assert.equal(grid.previousElementSibling.querySelector('span').textContent,'2 个视频');
+  assert.equal(feed.previousElementSibling.querySelector('span').textContent,'2 条更新');
+});
+
+function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeBody=false) {
   const pending = [];
+  const settingWrites = [];
   const renders = [];
+  const chromeUpdates = [];
   const events = new Map();
   const timers = new Map();
+  const documentAttributes = new Set();
+  const documentClasses = new Set();
+  const documentData = {};
   const watchCalls = {mount:0,updateContext:0,updateChrome:0,updateRecommendationPreference:0,destroy:0};
-  let timerId = 0;
+  let timerId = 0, settingsReads = 0, bodyObserver;
   let callbacks;
-  const root = {querySelector:() => null};
+  const root = {querySelector:() => null,append(){}};
   const noOp = () => {};
-  const shell = {ensure:(_data,handlers) => {callbacks=handlers;return root;},getRoot:() => root,render:(route,data) => renders.push({route,...data}),setLoading:noOp,updateChrome:noOp,updateTheme:noOp,setCollapsed:noOp,destroy:noOp};
+  const shell = {ensure:(_data,handlers) => {callbacks=handlers;return root;},getRoot:() => root,render:(route,data) => renders.push({route,...data}),setLoading:noOp,updateChrome:data=>chromeUpdates.push(data),updateTheme:noOp,setCollapsed:noOp,destroy:noOp};
   const context = vm.createContext({
     URLSearchParams, AbortController, console, queueMicrotask,
     location:new URL(url),
-    document:{body:beforeBody?null:{},documentElement:{dataset:{},classList:{add:noOp,remove:noOp,toggle:noOp},removeAttribute:noOp},querySelectorAll:() => []},
+    document:{body:beforeBody?null:{},documentElement:{
+      dataset:documentData, classList:{
+        add:(...values) => values.forEach(value => documentClasses.add(value)),
+        remove:(...values) => values.forEach(value => documentClasses.delete(value)),
+        contains:value => documentClasses.has(value),
+        toggle:(value, on) => on ? documentClasses.add(value) : documentClasses.delete(value),
+      },
+      toggleAttribute:(name,active) => active ? documentAttributes.add(name) : documentAttributes.delete(name),
+      removeAttribute(name) {
+        documentAttributes.delete(name);
+        if (name.startsWith('data-')) delete documentData[name.slice(5).replace(/-([a-z])/g, (_, letter) => letter.toUpperCase())];
+      },
+    },querySelectorAll:() => [],getElementById:() => null,createElement:tag => new Element(tag)},
     matchMedia:() => ({matches:false,addEventListener:noOp}),
     setTimeout(fn, delay) { timers.set(++timerId,{fn,delay}); return timerId; },
     clearTimeout:id => timers.delete(id),
     addEventListener:(name, fn) => events.set(name,fn), removeEventListener:(name,fn)=>{if(events.get(name)===fn)events.delete(name);}, postMessage:noOp,
-    chrome:{storage:{local:{get:(_keys,fn) => fn({bilitubeCoreSettings:initialSettings})},onChanged:{addListener:fn=>events.set('storage',fn)}},runtime:{}},
+    chrome:{storage:{local:{get:(_keys,fn) => {settingsReads++;fn({bilitubeCoreSettings:initialSettings});}},onChanged:{addListener:fn=>events.set('storage',fn)}},
+      runtime:{sendMessage:(message,reply) => settingWrites.push({message,reply})}},
     BiliTubePolicy:require('../src/core/policy'), BiliTubeTheme:require('../src/core/theme'), BiliTubeData:require('../src/core/data'),
     BiliTubeApiClient:{request:(type,params={},options={}) => new Promise(resolve => {
       const entry={type,params,resolve,aborted:false};pending.push(entry);
       if(options.signal)options.signal.addEventListener('abort',()=>{entry.aborted=true;},{once:true});
     })},
     BiliTubeNativeVisibility:{createGuard:() => ({hide:noOp,restore:noOp})},
-    BiliTubeNativeAdapter:{createAdapter:() => ({restore:noOp,updateTheme:noOp})},
+    BiliTubeNativeAdapter:{createAdapter:() => ({mount:noOp,restore:noOp,updateTheme:noOp,updateChrome:noOp})},
     BiliTubeWatch:{createDecorator:() => ({mount:() => {watchCalls.mount++;},updateContext:() => {watchCalls.updateContext++;},updateChrome:() => {watchCalls.updateChrome++;},updateRecommendationPreference:() => {watchCalls.updateRecommendationPreference++;},destroy:() => {watchCalls.destroy++;},updateTheme:noOp})},
     BiliTubeExtract:{extractCurrentUser:() => null,extractSearchCards:() => fallback,extractWatch:() => ({})},
     BiliTubePreview:{createController:() => ({destroy:noOp})},
@@ -182,29 +225,46 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false) {
     BiliTubeShell:{createController:() => shell},
   });
   context.window = context;
+  if(observeBody)context.MutationObserver=class {
+    constructor(callback) { bodyObserver=callback; }
+    observe() {}
+    disconnect() { bodyObserver=null; }
+  };
   vm.runInContext(source('app'),context);
   return {
-    renders,pending,watchCalls,
+    renders,pending,settingWrites,watchCalls,documentAttributes,documentClasses,documentData,
     act(name,...args){return callbacks[name](...args);},
+    settingsReads:() => settingsReads,
     latest:() => renders.at(-1),
+    latestChrome:() => chromeUpdates.at(-1),
     async changeSettings(patch){events.get('storage')({bilitubeCoreSettings:{newValue:patch}},'local');await settle();},
+    async changeSidebarItems(items){events.get('storage')({bilitubeSidebarHiddenItems:{newValue:items}},'local');await settle();},
+    async createBody(){
+      context.document.body={};bodyObserver?.();await settle();
+    },
     async finishDocument(){
       context.document.body={};events.get('DOMContentLoaded')();await settle();
       for(const [id,timer] of [...timers])if(timer.delay===60){timers.delete(id);timer.fn();}
       await settle();
     },
     changeUrlWithoutNotification(url){context.location=new URL(url);},
+    async reportBridgeState(){
+      context.dispatchMessage = events.get('message');
+      vm.runInContext("dispatchMessage({source:window,data:{source:'bilitube-bridge-core',type:'state',payload:{hydrated:true}}})",context);
+      await settle();
+    },
     async navigate(url) {
       context.location = new URL(url);
       context.dispatchMessage = events.get('message');
       vm.runInContext("dispatchMessage({source:window,data:{source:'bilitube-bridge-core',type:'navigation',payload:{}}})",context);
       await settle();
     },
-    async reply(type, params, payload) {
+    async reply(type, params, payload, {flushRender=true}={}) {
       const index = pending.findIndex(item => item.type === type && Object.entries(params).every(([key,value]) => item.params[key] === value));
       assert.notEqual(index,-1, `missing ${type} request ${JSON.stringify(params)}`);
       pending.splice(index,1)[0].resolve(payload);
       await settle();
+      if(!flushRender)return;
       for (const [id,timer] of [...timers]) if (timer.delay === 60) { timers.delete(id); timer.fn(); }
       await settle();
     },
@@ -282,10 +342,9 @@ test('home shelf preloads respect settings and release a read disabled before mo
   await disabled.finishDocument();
   assert.equal(disabled.pending.some(request=>request.type==='home-sections'),false);
 
-  const settings={};
-  const changed=appHarness('https://www.bilibili.com/?bilitube_category=live',[],settings,true);
+  const changed=appHarness('https://www.bilibili.com/?bilitube_category=live',[],{},true);
   const early=changed.pending.find(request=>request.type==='home-sections');
-  settings.homeLiveShelf=false;
+  await changed.changeSettings({homeLiveShelf:false});
   await changed.finishDocument();
   assert.equal(early.aborted,true);
   assert.equal(changed.pending.filter(request=>request.type==='home-sections').length,1);
@@ -314,7 +373,8 @@ test('a category preload is cancelled when navigation selects another category',
 
 test('other first-page reads reuse matching early requests',async()=>{
   for(const [url,type,expected] of [
-    ['https://search.bilibili.com/video?keyword=demo&order=click&duration=2','search',{keyword:'demo',category:'video',order:'click',duration:2}],
+    ['https://search.bilibili.com/video?keyword=demo&order=click&duration=2&page=3','search',{keyword:'demo',category:'video',order:'click',duration:2,page:3}],
+    ['https://space.bilibili.com/123/favlist?fid=42','favorites',{mid:'123',mediaId:'42',page:1}],
     ['https://t.bilibili.com/','dynamic',{offset:''}],
     ['https://www.bilibili.com/list/watchlater','watchlater',{}],
     ['https://space.bilibili.com/123/upload','space-archives',{mid:'123',page:1}],
@@ -326,6 +386,36 @@ test('other first-page reads reuse matching early requests',async()=>{
     await h.finishDocument();
     assert.equal(h.pending.filter(item=>item.type===type).length,1,url);
   }
+});
+
+test('dynamic renders the first reply as soon as the body exists and reads settings once',async()=>{
+  for(const url of ['https://t.bilibili.com/','https://www.bilibili.com/dynamic']){
+    const h=appHarness(url,[],{},true,true);
+    assert.equal(h.renders.length,0);
+    assert.equal(h.pending.filter(request=>request.type==='dynamic').length,1);
+    await h.createBody();
+    assert.equal(h.latest().loading,true);
+    const payload={code:0,data:{items:[{id_str:'123',modules:{module_dynamic:{desc:{text:'First post'}}}}]}};
+    await h.reply('dynamic',{},payload,{flushRender:false});
+    assert.equal(h.latest().items[0].text,'First post');
+    assert.equal(h.latest().loading,false);
+    const renders=h.renders.length;
+    await h.finishDocument();
+    assert.equal(h.renders.length,renders);
+    assert.equal(h.settingsReads(),1);
+    h.act('refreshCurrent');
+    await h.reply('dynamic',{forceFresh:true},{code:0,data:{items:[]}},{flushRender:false});
+    assert.equal(h.latest().items.length,0);
+    assert.equal(h.latest().refreshStatus,'updated');
+  }
+});
+
+test('a preload that requires a dynamic login is reused without retrying',async()=>{
+  const h=appHarness('https://t.bilibili.com/',[],{},true,true);
+  await h.reply('dynamic',{}, {code:-101});
+  await h.createBody();
+  assert.match(h.latest().error,/登录/);
+  assert.equal(h.pending.some(item=>item.type==='dynamic'),false);
 });
 
 test('video-to-video SPA navigation keeps the Watch decorator mounted', async () => {
@@ -344,6 +434,39 @@ test('changing Watch recommendation preference updates links without remounting 
   assert.equal(h.watchCalls.updateRecommendationPreference,1);
   assert.equal(h.watchCalls.mount,1);
   assert.equal(h.watchCalls.destroy,0);
+});
+
+test('late bridge state and video navigation leave disabled Watch inactive', async () => {
+  const url = 'https://www.bilibili.com/video/BVfirst/';
+  const h = appHarness(url);
+  await h.changeSettings({enabled:false});
+  await h.reportBridgeState();
+  await h.navigate('https://www.bilibili.com/video/BVsecond/');
+  await h.reportBridgeState();
+  assert.equal(h.watchCalls.updateContext, 0);
+  assert.equal(h.watchCalls.updateChrome, 0);
+  await h.changeSettings({enabled:true});
+  await h.reportBridgeState();
+  assert.equal(h.watchCalls.mount, 2);
+  assert.equal(h.watchCalls.updateContext, 1);
+});
+
+test('Watch hides comment decorations by default and restores them on request', async () => {
+  const url = 'https://www.bilibili.com/video/BVfirst/';
+  const marker = 'data-bt-hide-comment-decorations';
+  const h = appHarness(url);
+  assert.equal(h.documentAttributes.has(marker), true);
+  await h.changeSettings({hideCommentDecorations:false});
+  assert.equal(h.documentAttributes.has(marker), false);
+  await h.changeSettings({hideCommentDecorations:true});
+  assert.equal(h.documentAttributes.has(marker), true);
+  assert.equal(h.watchCalls.mount, 1);
+  await h.navigate(url + '?bilitube_native=1');
+  assert.equal(h.documentAttributes.has(marker), false);
+  await h.navigate(url);
+  assert.equal(h.documentAttributes.has(marker), true);
+  await h.changeSettings({enabled:false,hideCommentDecorations:true});
+  assert.equal(h.documentAttributes.has(marker), false);
 });
 
 test('an empty search route stays on its landing without issuing a search request', async () => {
@@ -484,14 +607,24 @@ test('watch-later load errors are distinguishable from an empty successful list'
   assert.equal(h.latest().error,'');assert.equal(h.latest().videos.length,0);
 });
 
-test('dynamic detail preflight never hides native discussion before adaptation', () => {
-  for(const pathname of ['/', '/123456789', '/vote/123']){
+test('preflight follows the route strategy for lists, players and native detail pages', () => {
+  for(const [url,expected] of [
+    ['https://t.bilibili.com/','bilitube-core-preflight'],
+    ['https://t.bilibili.com/123456789',null],
+    ['https://t.bilibili.com/vote/123',null],
+    ['https://www.bilibili.com/list/watchlater?bvid=BV123',null],
+    ['https://www.bilibili.com/video/av123','bilitube-watch-preflight'],
+    ['https://search.bilibili.com/video?keyword=test&tids=1',null],
+    ['https://space.bilibili.com/123/upload/article',null],
+    ['https://space.bilibili.com/123/upload/video?keyword=test',null],
+    ['https://space.bilibili.com/123/fans/follow','bilitube-core-preflight'],
+  ]){
     const classes=new Set();
     vm.runInNewContext(fs.readFileSync(require.resolve('../src/page/preflight.js'),'utf8'),{
-      location:{hostname:'t.bilibili.com',pathname,search:''},URLSearchParams,
+      location:new URL(url),URLSearchParams,BiliTubePolicy:require('../src/core/policy'),
       document:{documentElement:{classList:{add:name=>classes.add(name)}}},
     });
-    assert.equal(classes.has('bilitube-core-preflight'),pathname==='/');
+    assert.deepEqual([...classes],expected?[expected]:[],url);
   }
 });
 
@@ -509,6 +642,81 @@ test('theme and sidebar-only storage changes do not rebuild the feed', async () 
   await h.changeSettings({theme:'dark'});assert.equal(h.renders.length,count);
   await h.changeSettings({theme:'dark',sidebarCollapsed:true});assert.equal(h.renders.length,count);
   await h.changeSettings({theme:'dark',sidebarCollapsed:true,showCardMeta:false});assert.equal(h.renders.length,count+1);
+});
+
+test('route mounts restore saved appearance after leaving native passthrough', async () => {
+  const home = 'https://www.bilibili.com/';
+  const history = 'https://www.bilibili.com/history';
+  const h = appHarness(home, [], {theme:'dark',glassMode:true,density:'compact',motionMode:'none'});
+  const classes = ['bt-glass-mode', 'bt-density-compact', 'bt-hide-ads'];
+  for (const url of [home, history]) {
+    await h.navigate(`${url}?bilitube_native=1`);
+    assert.ok(classes.every(name => !h.documentClasses.has(name)));
+    assert.equal(h.documentData.btMotion, undefined);
+    await h.navigate(url);
+    assert.ok(classes.every(name => h.documentClasses.has(name)));
+    assert.equal(h.documentData.btTheme, 'dark');
+    assert.equal(h.documentData.btMotion, 'none');
+  }
+});
+
+test('sidebar entry preferences update the guide without rebuilding or reading the feed', async () => {
+  const h=appHarness('https://search.bilibili.com/video?keyword=demo',[],{showSubscriptions:false});
+  await h.reply('search',{},search('Stable'));
+  const renderCount=h.renders.length,requestCount=h.pending.length;
+  await h.changeSidebarItems(['history','movies']);
+  assert.deepEqual(Array.from(h.latestChrome().sidebarHiddenItems),['history','movies']);
+  assert.equal(h.latestChrome().settings.showSubscriptions,false);
+  await h.changeSidebarItems(undefined);
+  assert.deepEqual(Array.from(h.latestChrome().sidebarHiddenItems),[]);
+  assert.equal(h.renders.length,renderCount);
+  assert.equal(h.pending.length,requestCount);
+});
+
+test('settings controls retain pending edits through storage notifications and restore failed writes', () => {
+  const controls = new Map();
+  const getElementById = id => {
+    if(!controls.has(id))controls.set(id,Object.assign(new Element('input'),{id,selectedIndex:0}));
+    return controls.get(id);
+  };
+  const reads = [], writes = [];
+  let onChange;
+  const context = vm.createContext({
+    document:{getElementById,querySelectorAll:() => []},
+    addEventListener(){}, setTimeout:() => 1, clearTimeout(){},
+    BiliTubeUI:{e:tag => new Element(tag),sidebarGroups:[]},
+    chrome:{
+      runtime:{sendMessage:(message,reply) => writes.push({message,reply})},
+      storage:{local:{get:(_keys,reply)=>reads.push(reply)},onChanged:{addListener:fn=>{onChange=fn;}}},
+    },
+  });
+  context.window = context;
+  vm.runInContext(fs.readFileSync(require.resolve('../src/options/options.js'),'utf8'),context);
+  const stored = {theme:'system',glassMode:false};
+  reads.shift()({bilitubeCoreSettings:stored});
+  const theme = getElementById('theme'), glass = getElementById('glassMode');
+  theme.value = 'dark';
+  theme.listeners.get('change')[0]({currentTarget:theme});
+  glass.checked = true;
+  glass.listeners.get('change')[0]({currentTarget:glass});
+  writes[0].reply({ok:true});
+  stored.theme = 'dark';
+  onChange({bilitubeCoreSettings:{newValue:stored}},'local');
+  assert.equal(glass.checked,true);
+  writes[1].reply({ok:false});
+  reads.shift()({bilitubeCoreSettings:stored});
+  assert.equal(theme.value,'dark');
+  assert.equal(glass.checked,false);
+  assert.equal(getElementById('status').textContent,'保存失败');
+});
+
+test('a failed topbar theme change restores the saved theme', () => {
+  const h = appHarness('https://www.bilibili.com/', [], {theme:'light'});
+  h.act('toggleTheme');
+  assert.equal(h.documentData.btTheme,'dark');
+  assert.equal(h.settingWrites[0].message.patch.theme,'dark');
+  h.settingWrites[0].reply({ok:false});
+  assert.equal(h.documentData.btTheme,'light');
 });
 
 test('disabled subscriptions skip new route reads and enabling them fetches once',async()=>{
@@ -683,6 +891,26 @@ test('empty search focus shows the native default word, history and trending pan
   assert.equal(panel.querySelector('.bt-search-trending-text').textContent, '热词展示');
 });
 
+test('the home search has a stable label and still offers suggestions', async () => {
+  const { ui } = uiHarness();
+  let promotedRequests = 0;
+  const header = ui.createTopbar({route:'home'}, {
+    requestSearchDefaultWord: async () => { promotedRequests++; return '默认推荐词'; },
+    requestSearchTrending: async () => ({items:[{keyword:'摄影',label:'摄影',position:1}]}),
+  });
+  const input = header.querySelector('.bt-search-input');
+  input.listeners.get('focus')[0]();
+  await settle();
+  assert.equal(input.placeholder, '搜索 Bilibili');
+  assert.equal(promotedRequests, 0);
+  assert.equal(header.querySelector('.bt-search-trending-text').textContent, '摄影');
+  ui.updateTopbar(header, {route:'search-all'});
+  await settle();
+  assert.equal(input.placeholder, '默认推荐词');
+  ui.updateTopbar(header, {route:'home'});
+  assert.equal(input.placeholder, '搜索 Bilibili');
+});
+
 test('search history renders in the empty focus panel and supports clear and record', async () => {
   const { ui, context } = uiHarness();
   context.localStorage.setItem('bilitube_search_history', JSON.stringify([{value:'摄影教程'},{value:'NAS 搭建'}]));
@@ -702,6 +930,29 @@ test('search history renders in the empty focus panel and supports clear and rec
   input.value = '新搜索';
   form.listeners.get('submit')[0]({ preventDefault() {} });
   assert.equal(JSON.parse(context.localStorage.getItem('bilitube_search_history'))[0].value, '新搜索');
+});
+
+test('late default-panel results stay dismissed after Escape or disabling suggestions', async () => {
+  for (const dismissal of ['Escape','disabled']) {
+    const {ui} = uiHarness();
+    const data = {route:'home',query:'',settings:{searchSuggestions:true}};
+    let reply;
+    const trending = new Promise(resolve => { reply = resolve; });
+    const header = ui.createTopbar(data,{requestSearchTrending:() => trending});
+    const field = header.querySelector('.bt-search-input');
+    const panel = header.querySelector('.bt-search-suggestions');
+    field.listeners.get('focus')[0]();
+    if (dismissal === 'Escape') field.listeners.get('keydown')[0]({key:'Escape'});
+    else ui.updateTopbar(header,{...data,settings:{searchSuggestions:false}});
+    reply({title:'Fixture trends',items:[{keyword:'Hot topic',position:1}]});
+    await settle();
+    assert.equal(panel.hidden,true,dismissal);
+    assert.equal(field.attributes['aria-expanded'],'false',dismissal);
+    ui.updateTopbar(header,data);
+    field.listeners.get('focus')[0]();
+    assert.equal(panel.hidden,false,dismissal);
+    assert.equal(panel.querySelector('.bt-search-trending-text').textContent,'Hot topic');
+  }
 });
 
 test('disabled search suggestions suppress the default focus panel', async () => {

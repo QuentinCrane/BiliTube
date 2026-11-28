@@ -2,10 +2,11 @@
   const ui = root && root.BiliTubeUI || (typeof require === 'function' ? require('./ui.js') : null);
   const extract = root && root.BiliTubeExtract || (typeof require === 'function' ? require('./extract.js') : null);
   const ambient = root && root.BiliTubePlayerAmbient || (typeof require === 'function' ? require('./player-ambient.js') : null);
-  const api = factory(ui, extract, ambient);
+  const overlay = root && root.BiliTubeNativeOverlay || (typeof require === 'function' ? require('./native-overlay.js') : null);
+  const api = factory(ui, extract, ambient, overlay);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BiliTubeWatch = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient, Overlay) {
   const T = (key, fallback, substitutions) => {
     const i18n = typeof globalThis !== 'undefined' && globalThis.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
@@ -26,12 +27,14 @@
   ].map(def => ({ ...def, selector: def.selectors.join(',') }));
   const REGION_SELECTOR = REGION_DEFS.map(def => def.selector).join(',');
   const RELATED_SELECTOR = `.bt-native-watch-related,${REGION_DEFS.find(def => def.marker === 'bt-native-watch-related').selector}`;
+  const NATIVE_PREVIEW_SELECTOR = '.v-recommend-inline-player video';
   const PLAYER_INTERIOR = '#playerWrap,#bilibili-player-wrap,#bilibili-player,#bilibiliPlayer,.bpx-player-container';
-  const ROOT_CLASSES = ['bt-watch-decorated','bt-watch-ready','bt-player-wide','bt-player-web-fullscreen','bt-player-mini','bt-player-browser-fullscreen'];
+  const ROOT_CLASSES = ['bt-watch-decorated','bt-watch-ready','bt-player-wide','bt-player-web-fullscreen','bt-player-mini','bt-player-browser-fullscreen','bt-native-lightbox','bt-watch-danmaku-open'];
   const CORE_MARKERS = new Set(['bt-watch-native-layout','bt-native-watch-main','bt-native-watch-aside','bt-native-watch-player-host','bt-native-watch-info']);
 
   function createDecorator(doc = document) {
     let layer = null;
+    let layerTheme = 'light';
     let drawer = null;
     let callbacks = {};
     let chromeData = {};
@@ -39,19 +42,25 @@
     let retryCount = 0;
     let regionObserver = null;
     let classObserver = null;
+    let classRepairFrame = null;
     let modeObserver = null;
     let modeSyncTimer = null;
     let fullscreenHandler = null;
     let watchData = {};
     let authorRow = null;
+    let danmakuButton = null;
     let authorSignature = '';
     let authorRetryTimer = null, authorRetries = 0;
     let authorFallbackTimer = null, authorFallback = false;
     let recommendationListening = false;
+    let recommendationHoverRoot = null;
+    let releaseRecommendationPreview = null;
+    let overlayGuard = null;
     const recommendationTargets = new Map();
     const marked = new Set();
     const ambient = Ambient && Ambient.createController(doc);
     let ambientHost = null;
+    let playerMode = '';
 
     function first(selectors, root = doc) {
       for (const selector of selectors) {
@@ -86,17 +95,16 @@
       return added;
     }
 
-    function pruneDetachedMarkers() {
-      for (const node of marked) if (!node || node.isConnected === false) marked.delete(node);
+    function unmark(node) {
+      if (node?.classList) for (const { marker } of REGION_DEFS) node.classList.remove(marker);
+      marked.delete(node);
     }
 
-    function clearMarkers() {
-      for (const node of marked) {
-        if (!node || !node.classList) continue;
-        for (const { marker } of REGION_DEFS) node.classList.remove(marker);
-      }
-      marked.clear();
+    function pruneDetachedMarkers() {
+      for (const node of marked) if (!node || node.isConnected === false) unmark(node);
     }
+
+    function clearMarkers() { for (const node of marked) unmark(node); }
 
     function restoreRecommendationTargets() {
       for (const [link, state] of recommendationTargets) {
@@ -108,15 +116,50 @@
       recommendationTargets.clear();
     }
 
-    function recommendationLink(event) {
-      const target = event.target && (event.target.closest ? event.target : event.target.parentElement);
-      const link = target && target.closest && target.closest('a[href]');
-      if (!link || !link.closest(RELATED_SELECTOR)) return null;
+    function recommendationVideoUrl(link) {
+      if (!link) return null;
       try {
         const url = new URL(link.href, doc.baseURI);
-        if (!/^https?:$/.test(url.protocol) || !/^(?:www\.)?bilibili\.com$/i.test(url.hostname) || !/^\/video\/(?:BV[0-9a-z]+|av\d+)/i.test(url.pathname)) return null;
+        if (/^https?:$/.test(url.protocol) && /^(?:www\.)?bilibili\.com$/i.test(url.hostname) && /^\/video\/(?:BV[0-9a-z]+|av\d+)(?:\/|$)/i.test(url.pathname)) return url;
       } catch { return null; }
-      return link;
+      return null;
+    }
+
+    function recommendationLink(event) {
+      const target = event.target && (event.target.closest ? event.target : event.target.parentElement);
+      if (target?.closest?.('.bt-preview-progress')) return null;
+      const link = target && target.closest && target.closest('a[href]');
+      return link?.closest(RELATED_SELECTOR) && recommendationVideoUrl(link) ? link : null;
+    }
+
+    function stopRecommendationPreview() {
+      releaseRecommendationPreview?.();
+      releaseRecommendationPreview = null;
+    }
+
+    function setRecommendationHoverRoot(aside) {
+      if (recommendationHoverRoot === aside) return;
+      recommendationHoverRoot?.removeEventListener('pointerover', recommendationHover, true);
+      stopRecommendationPreview();
+      recommendationHoverRoot = aside;
+      aside?.addEventListener('pointerover', recommendationHover, true);
+    }
+
+    function recommendationHover(event) {
+      const target = event.target;
+      if (!callbacks.bindPreview || event.pointerType === 'touch' || target?.closest?.('.bt-preview-layer')) return;
+      const cover = target?.closest?.('.pic-box');
+      if (!cover?.closest(RELATED_SELECTOR) || cover.contains(event.relatedTarget)) return;
+      const link = cover.closest('a[href*="/video/"]') || cover.querySelector('a[href*="/video/"]');
+      const bvid = recommendationVideoUrl(link)?.pathname.match(/^\/video\/(BV[0-9A-Za-z]+)(?:\/|$)/)?.[1];
+      if (!bvid) return;
+      stopRecommendationPreview();
+      releaseRecommendationPreview = callbacks.bindPreview(cover, { bvid }, cover, {
+        initialEvent:event,
+        // Native playback normally starts after its own hover delay.
+        minDelay:1600,
+        nativeMedia:() => cover.querySelector(NATIVE_PREVIEW_SELECTOR),
+      });
     }
 
     function recommendationClick(event) {
@@ -148,11 +191,11 @@
     }
 
     function syncAmbient() {
-      if (!ambient) return;
+      if (!ambient || !layer) return;
       const host = first(REGION_DEFS[4].selectors);
       const enabled = !callbacks.playerAmbient || callbacks.playerAmbient();
       if (host !== ambientHost) { ambientHost = host; ambient.mount(host, enabled); }
-      else { ambient.setEnabled(enabled); if (host && enabled) ambient.refresh(); }
+      else ambient.setEnabled(enabled);
     }
 
     function discoverRegions() {
@@ -182,34 +225,32 @@
       return { layout, main, aside, player, info };
     }
 
-    function discoverAddedRegionBatch(nodes, descendants = true, observeApps = false) {
+    function discoverAddedRegionBatch(nodes, descendants = true, observeApp) {
       if (!nodes.length) return;
-      pruneDetachedMarkers();
-      const player = first(['#playerWrap','#bilibili-player-wrap','#bilibili-player','#bilibiliPlayer','.bpx-player-container']);
-      const activeScreens = playerScreens();
-      const nativeMode = activeScreens.some(value => ['wide','web','web-fullscreen','pagefullscreen','page-fullscreen'].includes(value));
-      let coreChanged = false;
-      let eligible = false;
+      const regions = new Set();
+      const selector = observeApp ? `${REGION_SELECTOR},#app` : REGION_SELECTOR;
       for (const node of nodes) {
-        if (!node || node.nodeType !== 1 || player && player !== node && player.contains(node)) continue;
+        if (!node || node.nodeType !== 1 || node.parentElement?.closest(PLAYER_INTERIOR)) continue;
         const candidates = [node];
-        if (descendants && node.querySelectorAll) candidates.push(...node.querySelectorAll(observeApps ? `${REGION_SELECTOR},#app` : REGION_SELECTOR));
+        if (descendants && node.firstElementChild) candidates.push(...node.querySelectorAll(selector));
         for (const candidate of candidates) {
-          if (observeApps && candidate.matches?.('#app') && regionObserver) regionObserver.observe(candidate, { childList: true, subtree: true });
-          if (nativeMode) continue;
-          eligible = true;
-          if (!candidate.matches?.(REGION_SELECTOR)) continue;
-          for (const def of REGION_DEFS) {
-            try {
-              if (candidate.matches && candidate.matches(def.selector)) {
-                const added = mark(candidate, def.marker);
-                if (CORE_MARKERS.has(def.marker) && added) coreChanged = true;
-              }
-            } catch {}
-          }
+          if (observeApp && candidate.id === 'app') observeApp(candidate);
+          if (candidate.matches?.(REGION_SELECTOR)) regions.add(candidate);
         }
       }
-      if (!eligible) return;
+      if (!regions.size) return;
+      const activeScreens = playerScreens();
+      const nativeMode = activeScreens.some(value => ['wide','web','web-fullscreen','pagefullscreen','page-fullscreen'].includes(value));
+      if (nativeMode) return;
+      pruneDetachedMarkers();
+      let coreChanged = false;
+      for (const candidate of regions) {
+        for (const def of REGION_DEFS) {
+          if (!candidate.matches(def.selector)) continue;
+          const added = mark(candidate, def.marker);
+          if (CORE_MARKERS.has(def.marker) && added) coreChanged = true;
+        }
+      }
       ensureAuthorRow();
       if (coreChanged) {
         const ready = coreRegionsReady();
@@ -236,9 +277,21 @@
     }
 
     function creatorMid(creator = {}) {
+      const mid = String(creator.mid || '').trim();
+      if (/^\d+$/.test(mid)) return mid;
       const href = String(creator.href || '');
       const match = href.match(/space\.bilibili\.com\/(\d+)/);
       return match ? match[1] : '';
+    }
+
+    function authorMembers(creator = {}) {
+      const members = Array.isArray(creator.members) ? creator.members.filter(member => member && (member.name || member.href)) : [];
+      return members.length ? members : (creator.name ? [creator] : []);
+    }
+
+    function authorRenderSignature(creator = {}) {
+      const members = authorMembers(creator).map(member => [member.mid || '', member.name || '', member.role || '', member.href || '', member.avatar || '']);
+      return JSON.stringify([creator.name || '', creator.href || '', creator.avatar || '', Boolean(creator.following), creator.followers || '', members]);
     }
 
     function ensureWatchLaterButton() {
@@ -293,6 +346,29 @@
       if (label) label.textContent = active ? T('watch_later_added','已加入稍后再看') : T('add_watch_later','稍后再看');
     }
 
+    function danmakuToggle() {
+      if (danmakuButton) return danmakuButton;
+      const label = T('watch_danmaku','弹幕');
+      const button = UI.e('button', 'bt-watch-danmaku');
+      button.type = 'button';
+      button.title = label;
+      button.setAttribute('aria-label', label);
+      button.setAttribute('aria-expanded', 'false');
+      button.append(UI.icon('message'), UI.e('span','',label));
+      button.addEventListener('click', () => {
+        const bar = first(REGION_DEFS[4].selectors)?.querySelector('.bpx-player-sending-bar');
+        if (!bar) return;
+        const open = doc.documentElement.classList.toggle('bt-watch-danmaku-open');
+        button.setAttribute('aria-expanded', String(open));
+        if (!open) return;
+        const composer = bar.querySelector('.bpx-player-video-inputbar') || bar;
+        const input = composer.querySelector('input:not(:disabled,[type="hidden"],[type="checkbox"]),textarea:not(:disabled),[contenteditable="true"]');
+        input?.focus({preventScroll:true});
+      });
+      danmakuButton = button;
+      return button;
+    }
+
     function ensureAuthorRow() {
       // Keep the native-author layout once the startup fallback is visible;
       // late hydration must not move an already-visible recommendation list.
@@ -310,7 +386,8 @@
       }
       if(authorRetryTimer){clearTimeout(authorRetryTimer);authorRetryTimer=null;}
       const creator = watchData && watchData.creator || {};
-      const signature = [creator.name || '', creator.href || '', creator.avatar || '', creator.following ? '1' : '0'].join('|');
+      const members = authorMembers(creator);
+      const signature = authorRenderSignature(creator);
       // The unchanged fast path must not depend on re-finding the main column;
       // comment batches call this every delivery and the lookup is pure cost.
       if (authorRow && authorRow.isConnected && authorSignature === signature) { ensureWatchLaterButton(); return true; }
@@ -323,21 +400,31 @@
       }
       authorRow.replaceChildren();
       const identity = UI.e('div', 'bt-watch-author-identity');
-      const avatarLink = UI.e('a', 'bt-watch-author-avatar');
-      avatarLink.href = creator.href || '#';
-      if (creator.avatar) {
-        const img = UI.e('img', '');
-        img.src = creator.avatar;
-        img.alt = creator.name || '';
-        avatarLink.append(img);
-      } else {
-        avatarLink.textContent = String(creator.name || 'UP').slice(0, 1);
+      for (const member of members) {
+        const memberRow = UI.e('div', 'bt-watch-author-member');
+        const avatarLink = UI.e('a', 'bt-watch-author-avatar');
+        avatarLink.href = member.href || '#';
+        avatarLink.title = member.name || T('uploader','UP主');
+        avatarLink.setAttribute('aria-label', avatarLink.title);
+        if (member.avatar) {
+          const img = UI.e('img', '');
+          img.src = member.avatar;
+          img.alt = member.name || '';
+          avatarLink.append(img);
+        } else {
+          avatarLink.textContent = String(member.name || 'UP').slice(0, 1);
+        }
+        const text = UI.e('div', 'bt-watch-author-text');
+        const name = UI.e('a', 'bt-watch-author-name', member.name || T('uploader','UP主'));
+        name.href = member.href || '#';
+        name.title = member.name || T('uploader','UP主');
+        text.append(name);
+        const role = members.length > 1 || member.role !== T('uploader','UP主') ? member.role : '';
+        const subtitle = members.length === 1 && creator.followers ? `${creator.followers}${T('fans','粉丝')}` : role;
+        if (subtitle) text.append(UI.e('span', 'bt-watch-author-role', subtitle));
+        memberRow.append(avatarLink, text);
+        identity.append(memberRow);
       }
-      const text = UI.e('div', 'bt-watch-author-text');
-      const name = UI.e('a', 'bt-watch-author-name', creator.name || T('uploader','UP主'));
-      name.href = creator.href || '#';
-      text.append(name);
-      identity.append(avatarLink, text);
       const actions = UI.e('div', 'bt-watch-author-actions');
       authorRow.append(identity, actions);
 
@@ -353,11 +440,12 @@
             creator.following = !Boolean(creator.following);
             follow.classList.toggle('is-following', Boolean(creator.following));
             follow.textContent = creator.following ? T('following','已关注') : T('follow','关注');
-            authorSignature = [creator.name || '', creator.href || '', creator.avatar || '', creator.following ? '1' : '0'].join('|');
+            authorSignature = authorRenderSignature(creator);
           }
         });
         actions.append(follow);
       }
+      actions.append(danmakuToggle());
       authorSignature = signature;
       doc.documentElement.classList.add('bt-watch-author-ready');
       if (authorFallback) { authorFallback = false; doc.documentElement.classList.remove('bt-watch-author-fallback'); }
@@ -393,36 +481,58 @@
       html.classList.toggle('bt-player-web-fullscreen', web);
       html.classList.toggle('bt-player-mini', mini);
       html.classList.toggle('bt-player-browser-fullscreen', browserFull);
+      // The background threshold depends on the mode: the sending bar is gone
+      // in web/browser fullscreen, so thin margins there are real black edges.
+      const mode = web ? 'web' : wide ? 'wide' : mini ? 'mini' : 'normal';
+      if (mode !== playerMode) {
+        playerMode = mode;
+        if (web) { drawer?.close(); stopOverlayGuard(); stopRecommendationPreview(); }
+        else startOverlayGuard();
+        if (ambient && ambientHost) ambient.refresh();
+      }
       const nativeMode = web || wide;
       if (nativeMode) {
         if (web) clearMarkers();
         if (regionObserver) { regionObserver.disconnect(); regionObserver = null; }
-        if (classObserver) { classObserver.disconnect(); classObserver = null; }
+        stopClassObserver();
       } else if (modeObserver && !regionObserver) {
         const ready = coreRegionsReady();
         if (ready) { discoverRegions(); startObservers(ready); }
       }
     }
 
+    function nextFrame(run) {
+      return typeof requestAnimationFrame === 'function' ? requestAnimationFrame(run) : setTimeout(run, 0);
+    }
+
+    function cancelFrame(id) {
+      if (id == null) return;
+      if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(id);
+      else clearTimeout(id);
+    }
+
     function schedulePlayerModeSync() {
       if (modeSyncTimer != null) return;
-      const run = () => { modeSyncTimer = null; syncPlayerMode(); };
-      if (typeof requestAnimationFrame === 'function') modeSyncTimer = requestAnimationFrame(run);
-      else modeSyncTimer = setTimeout(run, 0);
+      modeSyncTimer = nextFrame(() => { modeSyncTimer = null; syncPlayerMode(); });
     }
 
     function startObservers(ready = coreRegionsReady()) {
       stopObservers();
+      setRecommendationHoverRoot(ready?.aside || null);
       if (typeof MutationObserver === 'function' && ready && ready.layout) {
         const layout = ready.layout;
+        const shallow = new WeakSet();
+        const internal = `${PLAYER_INTERIOR},#bilitube-watch-layer,.bt-watch-author-row`;
         regionObserver = new MutationObserver((mutations) => {
           const added = new Set();
+          let removedNodes = false;
           for (const mutation of mutations) {
-            // Danmaku, player controls and extension chrome cannot introduce
-            // layout regions. Reject the whole mutation before querying nodes.
-            if (mutation.target.closest?.(`${PLAYER_INTERIOR},#bilitube-watch-layer,.bt-watch-author-row`)) continue;
+            if (mutation.target.closest?.(internal)) continue;
+            if (mutation.removedNodes?.length) removedNodes = true;
             for (const node of mutation.addedNodes || []) {
-              if (node && node.nodeType === 1 && node.isConnected !== false) added.add(node);
+              if (node.nodeType !== 1 || !node.isConnected) continue;
+              added.add(node);
+              if (shallow.has(mutation.target)) observeOutsidePlayer(node, ambientHost);
             }
           }
           const roots = [];
@@ -434,27 +544,55 @@
           }
           // Player state and author readiness are shared by the whole delivery,
           // not by each of the many sibling nodes in a comment update.
-          discoverAddedRegionBatch(roots, true, true);
+          if (removedNodes) pruneDetachedMarkers();
+          if (ambientHost?.isConnected === false) syncAmbient();
+          discoverAddedRegionBatch(roots, true, app => {
+            if (!shallow.has(app)) observeOutsidePlayer(app, ambientHost);
+          });
         });
         const app = doc.querySelector('#app');
         const appParent = app && app.parentElement;
         if (app) {
           if (doc.body) regionObserver.observe(doc.body, { childList: true });
           if (appParent && appParent !== doc.body) regionObserver.observe(appParent, { childList: true });
-          regionObserver.observe(app, { childList: true, subtree: true });
-        } else {
-          regionObserver.observe(doc.body || ready.layout.parentElement || layout, { childList: true, subtree: true });
+        }
+        // Follow the player host's ancestors for replacements without asking
+        // MutationObserver to collect danmaku, progress or menu edits inside it.
+        function observeOutsidePlayer(node, player) {
+          if (node === player || node.matches(internal)) return;
+          if (!player || !node.contains(player)) {
+            regionObserver.observe(node, { childList: true, subtree: true });
+            return;
+          }
+          shallow.add(node);
+          regionObserver.observe(node, { childList: true });
+          for (const child of node.children) observeOutsidePlayer(child, player);
+        }
+        observeOutsidePlayer(app || doc.body || layout.parentElement || layout, ready.player);
+        const repaired = new Set();
+        const pending = new Set();
+        function repairClass(node) {
+          if (node.isConnected === false || !REGION_DEFS.some(def =>
+            CORE_MARKERS.has(def.marker) && !node.classList.contains(def.marker) && node.matches(def.selector))) return;
+          // Keep the usual prepaint repair. If the page immediately rewrites
+          // our class again, yield before retrying so input and paint can run.
+          if (repaired.has(node)) pending.add(node);
+          else { repaired.add(node); discoverAddedRegions(node, false); }
+          if (classRepairFrame != null) return;
+          classRepairFrame = nextFrame(() => {
+            classRepairFrame = null;
+            repaired.clear();
+            const retry = [...pending];
+            pending.clear();
+            for (const target of retry) repairClass(target);
+          });
         }
         classObserver = new MutationObserver((mutations) => {
           const changed = new Set();
           for (const mutation of mutations) {
             if (mutation.type === 'attributes') changed.add(mutation.target);
           }
-          for (const node of changed) {
-            // Our marker writes also fire this observer. Only a missing native
-            // region marker needs restoration; its descendants did not change.
-            if (REGION_DEFS.some(def => CORE_MARKERS.has(def.marker) && !node.classList.contains(def.marker) && node.matches(def.selector))) discoverAddedRegions(node, false);
-          }
+          for (const node of changed) repairClass(node);
         });
         // Related-video navigation reuses this host and Vue rewrites its class.
         // Restore its marker before paint so flex order cannot send it below comments.
@@ -469,17 +607,20 @@
       doc.addEventListener('webkitfullscreenchange', fullscreenHandler);
     }
 
+    function stopClassObserver() {
+      if (classObserver) classObserver.disconnect();
+      classObserver = null;
+      cancelFrame(classRepairFrame);
+      classRepairFrame = null;
+    }
+
     function stopObservers() {
       if (regionObserver) regionObserver.disconnect();
-      if (classObserver) classObserver.disconnect();
+      stopClassObserver();
       if (modeObserver) modeObserver.disconnect();
       regionObserver = null;
-      classObserver = null;
       modeObserver = null;
-      if (modeSyncTimer != null) {
-        if (typeof cancelAnimationFrame === 'function') cancelAnimationFrame(modeSyncTimer);
-        else clearTimeout(modeSyncTimer);
-      }
+      cancelFrame(modeSyncTimer);
       modeSyncTimer = null;
       if (fullscreenHandler) {
         doc.removeEventListener('fullscreenchange', fullscreenHandler);
@@ -488,17 +629,42 @@
       fullscreenHandler = null;
     }
 
-    function ensureLayer(theme = 'light') {
+    // Native lightboxes (comment pictures, albums) must own the whole screen.
+    // Hand the topbar back as soon as the layer disappears.
+    function setNativeLightbox(active) {
+      doc.documentElement.classList.toggle('bt-native-lightbox', Boolean(active));
+    }
+
+    function isOwnChrome(node) {
+      // A fixed sidebar backdrop can cover most of the viewport.
+      if (!node || layer?.contains(node)) return true;
+      if (node.id === 'bilitube-watch-layer' || node.id === 'bilitube-root' || node.id === 'bilitube-native-layer') return true;
+      // The player owns its own fullscreen states; those are handled by the
+      // player mode classes and must not toggle the lightbox chrome.
+      return Boolean(node.matches && node.matches(PLAYER_INTERIOR));
+    }
+
+    function startOverlayGuard() {
+      if (overlayGuard || !Overlay || typeof Overlay.createGuard !== 'function' || !doc.body) return;
+      overlayGuard = Overlay.createGuard(doc, { skip: isOwnChrome, onChange: setNativeLightbox });
+      overlayGuard.start();
+    }
+
+    function stopOverlayGuard() {
+      if (overlayGuard) overlayGuard.stop();
+      overlayGuard = null;
+    }
+
+    function ensureLayer() {
       if (layer && layer.isConnected) {
-        layer.dataset.btTheme = theme;
+        layer.dataset.btTheme = layerTheme;
         return;
       }
       layer = UI.e('div', 'bt-watch-layer');
       layer.id = 'bilitube-watch-layer';
-      layer.dataset.btTheme = theme;
+      layer.dataset.btTheme = layerTheme;
       layer.append(UI.createTopbar(chromeData, callbacks));
-      drawer = UI.createSidebarDrawer(chromeData, callbacks);
-      layer.append(drawer.backdrop);
+      drawer = null;
       doc.body.append(layer);
     }
 
@@ -508,51 +674,79 @@
       UI.updateChrome(layer,chromeData,callbacks);
     }
 
-    function tryMount(theme) {
+    function tryMount() {
       const player = Extract && Extract.findPlayer ? Extract.findPlayer(doc) : first(['#playerWrap','#bilibili-player','#bilibiliPlayer','.bpx-player-container']);
       const ready = coreRegionsReady();
       if (!player || !player.isConnected || !ready) return false;
-      ensureLayer(theme);
+      ensureLayer();
       if (!authorFallbackTimer) authorFallbackTimer = setTimeout(() => {
         authorFallbackTimer = null;
         if (authorRow && authorRow.isConnected) return;
         authorFallback = true;
         if (authorRetryTimer) { clearTimeout(authorRetryTimer); authorRetryTimer = null; }
+        layer?.querySelector('.bt-topbar-right')?.prepend(danmakuToggle());
         doc.documentElement.classList.add('bt-watch-author-fallback');
       }, 6000);
       discoverRegions();
+      startObservers(ready);
       syncPlayerMode();
       syncAmbient();
       doc.documentElement.classList.add('bt-watch-decorated','bt-watch-ready');
       doc.documentElement.classList.remove('bilitube-watch-preflight');
       if (!recommendationListening) { doc.addEventListener('click', recommendationClick, true); doc.addEventListener('keydown', recommendationKeydown, true); recommendationListening = true; }
-      startObservers(ready);
       retryCount = 0;
       return true;
     }
 
-    function mount(_data = {}, nextCallbacks = {}, theme = 'light', nextChromeData = {}) {
-      watchData = _data || {};
-      callbacks = nextCallbacks || {};
-      chromeData = { ...chromeData, ...nextChromeData };
-      destroy(false);
-      callbacks = nextCallbacks || {};
-      chromeData = { ...chromeData, ...nextChromeData };
-      if (tryMount(theme)) return true;
+    function startMount() {
+      if (retryTimer != null) clearTimeout(retryTimer);
+      retryTimer = null;
+      retryCount = 0;
+      if (tryMount()) return true;
       const retry = () => {
-        if (tryMount(theme)) return;
+        retryTimer = null;
+        if (tryMount()) return;
         retryCount += 1;
-        if (retryCount >= MAX_RETRIES) { retryTimer = null; doc.documentElement.classList.remove('bilitube-watch-preflight'); return; }
+        if (retryCount >= MAX_RETRIES) { doc.documentElement.classList.remove('bilitube-watch-preflight'); return; }
         retryTimer = setTimeout(retry, 140 + Math.min(360, retryCount * 18));
       };
-      retryCount = 0;
       retryTimer = setTimeout(retry, 140);
       return false;
     }
 
-    function updateContext(nextData = {}) { watchData = { ...watchData, ...nextData }; ensureAuthorRow(); syncPlayerMode(); syncAmbient(); }
-    function updateTheme(theme) { if (layer) layer.dataset.btTheme = theme; }
-    function toggleSidebar() { if (drawer) drawer.toggle(); }
+    function mount(_data = {}, nextCallbacks = {}, theme = 'light', nextChromeData = {}) {
+      destroy(false);
+      watchData = _data || {};
+      callbacks = nextCallbacks || {};
+      chromeData = { ...chromeData, ...nextChromeData };
+      layerTheme = theme;
+      return startMount();
+    }
+
+    function updateContext(nextData = {}) {
+      const previousVideo = watchData.bvid || watchData.aid;
+      watchData = { ...watchData, ...nextData };
+      const videoChanged = previousVideo !== (watchData.bvid || watchData.aid);
+      if (videoChanged) stopRecommendationPreview();
+      if (!layer && videoChanged) { startMount(); return; }
+      if (!layer && retryTimer == null) return;
+      ensureAuthorRow();
+      if (!layer) return;
+      syncPlayerMode();
+      syncAmbient();
+    }
+    function updateTheme(theme) {
+      layerTheme = theme;
+      if (layer) layer.dataset.btTheme = theme;
+    }
+    function toggleSidebar() {
+      if (!layer) return;
+      if (!drawer) {
+        drawer = UI.createSidebarDrawer(chromeData, callbacks);
+        layer.append(drawer.backdrop);
+      }
+      drawer.toggle();
+    }
     function revealNativeMeta() { clearMarkers(); discoverRegions(); }
 
     function destroy(clearCallbacks = true) {
@@ -566,13 +760,17 @@
       stopObservers();
       if (ambient) ambient.destroy();
       ambientHost = null;
+      playerMode = '';
       if (recommendationListening) { doc.removeEventListener('click', recommendationClick, true); doc.removeEventListener('keydown', recommendationKeydown, true); }
       recommendationListening = false;
+      setRecommendationHoverRoot(null);
       restoreRecommendationTargets();
       clearMarkers();
       if (authorRow) authorRow.remove();
       authorRow = null;
+      danmakuButton = null;
       authorSignature = '';
+      stopOverlayGuard();
       if (layer) layer.remove();
       layer = null;
       drawer = null;

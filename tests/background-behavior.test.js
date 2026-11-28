@@ -6,10 +6,22 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
 
+test('simultaneous settings patches from content and options preserve stored fields',async()=>{
+  const stored={bilitubeCoreSettings:{enabled:true,theme:'light'}};
+  let receive;
+  const local={get:async()=>structuredClone(stored),set:async patch=>Object.assign(stored,patch)};
+  vm.runInNewContext(source,{chrome:{storage:{local},runtime:{onMessage:{addListener:fn=>{receive=fn;}}}}});
+  const update=patch=>new Promise(resolve=>receive({source:'bilitube-control',type:'update-settings',patch},{},resolve));
+  const replies=await Promise.all([update({theme:'dark'}),update({glassMode:true})]);
+  assert.ok(replies.every(reply=>reply.ok));
+  assert.deepEqual({...stored.bilitubeCoreSettings},{enabled:true,theme:'dark',glassMode:true});
+});
+
 function createHarness(mockFetch) {
   const urls = [];
   let listener = null;
   const sandbox = {
+    URL,
     URLSearchParams,
     Promise,
     Date,
@@ -17,10 +29,11 @@ function createHarness(mockFetch) {
     String,
     Number,
     Math,
+    AbortSignal,
     encodeURIComponent,
-    fetch: async (url) => {
+    fetch: async (url, options) => {
       urls.push(String(url));
-      if (mockFetch) return mockFetch(String(url));
+      if (mockFetch) return mockFetch(String(url), options);
       return { ok:true, json:async()=>({ code:0, data:{ item:[], list:[], cursor:{} } }) };
     },
     chrome:{ runtime:{ onMessage:{ addListener(fn){ listener=fn; } } } },
@@ -83,6 +96,28 @@ test('watch-later mutations and page-origin fallback invalidate cached lists', a
   await h.request('watchlater');assert.equal(reads,3);
 });
 
+test('Watch Later tries the legacy endpoint after the web endpoint fails at HTTP level', async () => {
+  const list = [{bvid:'BVtest'}];
+  const h = createHarness(async url => url.endsWith('/web')
+    ? {ok:false,status:503}
+    : {ok:true,json:async () => ({code:0,data:{list}})});
+  const result = await h.request('watchlater');
+  assert.equal(result.data.data.list, list);
+  assert.equal(h.urls.length, 2);
+});
+
+test('Watch Later and follow writes give fetch an abort deadline', async () => {
+  const h = createHarness(async (_url, options) => {
+    assert.equal(options.method, 'POST');
+    assert.ok(options.signal instanceof AbortSignal);
+    return {ok:true,json:async () => ({code:0})};
+  });
+  const later = await h.request('watchlater-toggle', {aid:42, csrf:'fixture', add:true});
+  const follow = await h.request('space-follow', {mid:7, csrf:'fixture', following:false});
+  assert.equal(later.data?.code, 0);
+  assert.equal(follow.data?.code, 0);
+});
+
 test('home page two generates a distinct fresh_idx request', async () => {
   const h=createHarness();
   await h.request('home',{page:2});
@@ -91,6 +126,42 @@ test('home page two generates a distinct fresh_idx request', async () => {
   const url=new URL(requestUrl);
   assert.equal(url.searchParams.get('fresh_idx'),'2');
   assert.equal(url.searchParams.get('ps'),'30');
+});
+
+test('silent preview uses the smallest AVC stream and keeps a distinct CDN mirror', async () => {
+  const h = createHarness(async () => ({ ok:true, json:async () => ({
+    code:0,
+    data:{dash:{video:[
+      {codecid:7, bandwidth:800, baseUrl:'https://fast.bilivideo.com/large.m4s'},
+      {codecid:12, bandwidth:200, baseUrl:'https://fast.bilivideo.com/hevc.m4s'},
+      {codecid:7, bandwidth:400, base_url:'https://edge.example.com/small.m4s', backup_url:[
+        'http://fast.bilivideo.com/small.m4s', 'https://fast.bilivideo.com/small.m4s', 'https://mirror.bilivideo.com/small.m4s',
+      ]},
+    ]}},
+  }) }));
+  const { data } = await h.request('preview', {bvid:'BVtest',cid:42});
+  assert.deepEqual({...data}, {
+    bvid:'BVtest',
+    url:'https://fast.bilivideo.com/small.m4s',
+    backupUrl:'https://mirror.bilivideo.com/small.m4s',
+  });
+  assert.equal(h.urls.length, 1);
+  const request = new URL(h.urls[0]);
+  assert.equal(request.searchParams.get('fnval'), '16');
+  assert.equal(request.searchParams.get('cid'), '42');
+});
+
+test('preview keeps the direct MP4 lookup when there is no usable AVC stream', async () => {
+  const h = createHarness(async url => ({ ok:true, json:async () => ({
+    code:0,
+    data:new URL(url).searchParams.get('fnval') === '16'
+      ? {dash:{video:[{codecid:12,baseUrl:'https://fast.bilivideo.com/hevc.m4s'}]}}
+      : {durl:[{url:'http://fast.bilivideo.com/preview.mp4'}]},
+  }) }));
+  const { data } = await h.request('preview', {bvid:'BVtest',cid:42});
+  assert.equal(data.url, 'https://fast.bilivideo.com/preview.mp4');
+  assert.equal(data.backupUrl, '');
+  assert.equal(h.urls.length, 2);
 });
 
 test('favorite search is scoped to one folder and caches each keyword and page separately', async () => {

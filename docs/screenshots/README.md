@@ -21,7 +21,6 @@
 2. `dynamic.png`：动态流、订阅列表和视频卡片。
 3. `watch.png`：播放器、原生互动区和相关推荐。
 4. `search.png`：搜索框、搜索 Tab、UP 卡片和视频结果。
-7. `native-watch-boundary.png`：能同时看出 Bilibili 原生播放器/评论和 BiliTube 外层布局的 Watch 页面。
 
 ## Screenshot rules
 

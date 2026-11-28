@@ -107,10 +107,8 @@ test('full-site navigation delegates BiliTube settings to background and preserv
   assert.equal(Policy.resolve({hostname:'www.bilibili.com',pathname:'/medialist/play/ml123',search:''}).strategy,'adapt');
 });
 
-test('native adapter mutation observer scans only added subtrees after initial mount', () => {
+test('native header visibility follows the adapted page class without a DOM observer', () => {
   const adapter = read('src/core/native-adapter.js');
-  assert.match(adapter,/function scanAdded\(records\)/);
-  assert.match(adapter,/record\.addedNodes/);
-  assert.match(adapter,/new MutationObserver\(scanAdded\)/);
-  assert.doesNotMatch(adapter,/new MutationObserver\(scan\)/);
+  assert.doesNotMatch(adapter,/new MutationObserver/);
+  assert.match(read('src/styles/core.css'),/html\.bt-native-adapted :is\(\.bili-header,[^{]+\{display:none!important\}/);
 });

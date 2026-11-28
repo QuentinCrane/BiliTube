@@ -111,11 +111,12 @@ test('topbar keeps a direct YouTube style switch entry', () => {
   assert.match(css, /html\.bt-glass-mode \.bt-topbar/);
 });
 
-test('compact sidebar uses YouTube mini-guide labels instead of icon-only ambiguity', () => {
+test('compact sidebar shows labels based on the rendered guide width', () => {
   const css = read('src/styles/core.css');
-  assert.match(css, /\.bt-sidebar\.is-collapsed \.bt-nav-item\{[^}]*flex-direction:column/s);
-  assert.match(css, /\.bt-sidebar\.is-collapsed \.bt-nav-item>span\.bt-nav-label/);
-  assert.doesNotMatch(css, /\.bt-sidebar\.is-collapsed \.bt-nav-item>span\.bt-nav-label[^}]*display:none/s);
+  assert.match(css, /container:bt-guide \/ inline-size/);
+  assert.match(css, /@container bt-guide \(max-width:140px\)/);
+  assert.match(css, /\.bt-sidebar \.bt-nav-item\{[^}]*flex-direction:column/s);
+  assert.match(css, /\.bt-sidebar \.bt-nav-item>\.bt-nav-label\{display:block/);
 });
 
 test('watch-later state synchronizes every matching card button after one toggle', () => {

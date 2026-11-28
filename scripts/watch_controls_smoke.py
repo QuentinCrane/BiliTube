@@ -12,7 +12,7 @@ import tempfile
 from contextlib import ExitStack
 from pathlib import Path
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError, expect, sync_playwright
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'output' / 'playwright' / 'watch-controls'
@@ -23,10 +23,13 @@ FIXTURE = r'''<!doctype html><html class="bt-watch-decorated"><head><meta charse
 body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
 .bpx-player-container{position:relative;width:min(100%,1100px);height:390px;background:linear-gradient(145deg,#567080,#b3aaa0)}
 .bpx-player-control-wrap{position:absolute;bottom:0;left:0;right:0;color:white}
+.bpx-player-control-mask{position:absolute;inset:auto 0 0;height:100px;background:linear-gradient(transparent,rgba(0,0,0,.9))}
 .bpx-player-container[data-screen="mini"] .bpx-player-control-wrap{display:none}
-.bpx-player-control-top{height:16px;padding:0 12px}.bpx-player-progress-area{height:12px;cursor:pointer}
+.bpx-player-control-top{position:absolute;inset:auto 0 44px;height:10px;padding:0 12px}
+.bpx-player-container:is([data-screen="web"],[data-screen="full"]) .bpx-player-control-top{bottom:68px}
+.bpx-player-progress-area{height:10px;cursor:pointer}
 .bpx-player-progress-schedule{background:#aaa}.bpx-player-progress-schedule-current{width:22%}
-.bpx-player-control-bottom{display:flex;justify-content:space-between;align-items:center;height:40px}
+.bpx-player-control-bottom{display:flex;justify-content:space-between;align-items:center;height:40px;margin-top:20px}
 .bpx-player-control-bottom-left,.bpx-player-control-bottom-right{display:flex;align-items:center}
 .bpx-player-ctrl-btn{position:relative;width:36px;height:36px;cursor:pointer;text-align:center;line-height:22px}
 .bpx-player-ctrl-btn[data-control-collapsed="true"]{display:none!important}
@@ -42,7 +45,7 @@ body{margin:0;padding:28px;background:#eee;font-family:Arial,sans-serif}
 .bpx-player-ctrl-quality-menu-wrap,.bpx-player-ctrl-setting-menu,.bpx-player-ctrl-subtitle-box{display:none;position:absolute;bottom:40px;left:0;padding:12px;background:#222;color:white}
 .is-open .bpx-player-ctrl-quality-menu-wrap,.is-open .bpx-player-ctrl-setting-menu,.is-open .bpx-player-ctrl-subtitle-box{display:block}
 </style><style>__CSS__</style></head><body>
-<div class="bpx-player-container" data-screen="normal" data-ctrl-hidden="false"><div class="bpx-player-control-wrap"><div class="bpx-player-control-entity">
+<div class="bpx-player-container" data-screen="normal" data-ctrl-hidden="false"><div class="bpx-player-control-wrap"><div class="bpx-player-control-mask"></div><div class="bpx-player-control-entity">
  <div class="bpx-player-control-top"><div class="bpx-player-progress-area"><div class="bpx-player-progress-schedule"><div class="bpx-player-progress-schedule-current"></div></div></div></div>
  <div class="bpx-player-control-bottom"><div class="bpx-player-control-bottom-left">
   <div class="bpx-player-ctrl-btn bpx-player-ctrl-prev" style="display:none" role="button">上一段</div>
@@ -94,6 +97,76 @@ def assert_icon_alignment(page):
     assert offsets and all(item['x'] <= 1 and item['y'] <= 0.75 for item in offsets), offsets
 
 
+def assert_control_shapes(page, radius):
+    for selector in ('.bpx-player-ctrl-play', '.bpx-player-ctrl-time', '.bpx-player-control-bottom-right'):
+        control = page.locator(selector).first
+        expect(control).to_have_css('border-radius', f'{radius}px')
+        expect(control).not_to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+
+
+def assert_progress_gap(page):
+    rail = page.locator('.bpx-player-progress-schedule').first.bounding_box()
+    play = page.locator('.bpx-player-ctrl-play').first.bounding_box()
+    gap = play['y'] - (rail['y'] + rail['height'])
+    assert 0 <= gap <= 9, gap
+
+
+def assert_comment_decorations(page):
+    page.set_content('<html data-bt-hide-comment-decorations><body><div id="commentapp"></div></body></html>')
+    page.add_script_tag(path=str(ROOT / 'src/page/comment-decorations.js'))
+    page.evaluate(r'''() => {
+      const tags = ['bili-comments','bili-comment-thread-renderer','bili-comment-renderer','bili-comment-reply-renderer','bili-comment-user-info','bili-avatar'];
+      for (const tag of tags) customElements.define(tag, class extends HTMLElement {
+        constructor() { super(); this.attachShadow({mode:'open'}); }
+      });
+      const add = (parent, tag) => { const host = document.createElement(tag); parent.append(host); return host.shadowRoot; };
+      const list = add(document.querySelector('#commentapp'), 'bili-comments');
+      const thread = add(list, 'bili-comment-thread-renderer');
+      window.addFixtureComment = tag => {
+        const comment = add(thread, tag);
+        comment.innerHTML = '<div id="user-avatar"></div><div id="ornament">Pendant</div>';
+        const user = add(comment, 'bili-comment-user-info');
+        user.innerHTML = '<div id="user-name" style="color:#61666d"><a style="color:#fb7299">Username</a></div><span id="user-level">LV6</span><span id="user-medal">Fan badge</span>';
+        const avatar = add(comment.querySelector('#user-avatar'), 'bili-avatar');
+        requestAnimationFrame(() => {
+          const canvas = document.createElement('div');
+          canvas.id = 'canvas';
+          const layers = [['face','AVATAR_LAYER',{}],['vip','ICON_LAYER',{local:1}],['remote-vip','ICON_LAYER',{placeholder:1}],['verified','ICON_LAYER',{local:3}]].map(([name,tag,image]) => {
+            const el = document.createElement('span');
+            el.className = 'fixture-' + name;
+            el.textContent = name;
+            canvas.append(el);
+            return {el,payload:{layer_config:{tags:{[tag]:{}}},resource:{res_image:{image_src:image}}}};
+          });
+          avatar.host.layers = [{layers}];
+          avatar.append(canvas);
+        });
+      };
+      window.addFixtureComment('bili-comment-renderer');
+    }''')
+    page.evaluate("window.addFixtureComment('bili-comment-reply-renderer')")
+    for selector in ('.fixture-vip', '.fixture-remote-vip', '#user-level', '#user-medal', '#ornament'):
+        items = page.locator(selector)
+        expect(items).to_have_count(2)
+        for item in items.all():
+            expect(item).to_be_hidden()
+    expect(page.locator('#user-name a').last).to_have_css('color', 'rgb(97, 102, 109)')
+    expect(page.locator('.fixture-face').last).to_be_visible()
+    expect(page.locator('.fixture-verified').last).to_be_visible()
+    page.evaluate("document.documentElement.removeAttribute('data-bt-hide-comment-decorations')")
+    expect(page.locator('.fixture-vip').last).to_be_visible()
+    expect(page.locator('#user-level').last).to_be_visible()
+    expect(page.locator('#user-name a').last).to_have_css('color', 'rgb(251, 114, 153)')
+
+
+def assert_control_backgrounds(page):
+    mask = page.locator('.bpx-player-control-mask').first
+    expect(mask).to_have_css('background-image', 'none')
+    expect(mask).to_have_css('background-color', 'rgba(0, 0, 0, 0)')
+    for selector in ('.bpx-player-ctrl-play', '.bpx-player-control-bottom-right'):
+        assert page.locator(selector).first.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+
+
 def offline(playwright, checks):
     css = (ROOT / 'src/styles/core.css').read_text(encoding='utf-8')
     browser = playwright.chromium.launch(executable_path=BROWSER, headless=True)
@@ -105,8 +178,11 @@ def offline(playwright, checks):
     eplist = page.locator('.bpx-player-ctrl-eplist')
     expect(prev).to_be_hidden()
     assert eplist.evaluate("el=>getComputedStyle(el).visibility==='hidden' && el.getBoundingClientRect().width===0")
-    assert page.locator('.bpx-player-ctrl-play').evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+    assert_control_shapes(page, 20)
+    assert_control_backgrounds(page)
+    assert_progress_gap(page)
     assert_icon_alignment(page)
+    page.screenshot(path=str(OUTPUT/'fixture.png'))
     page.evaluate('addOptionalControls()')
     subtitle=page.locator('.bpx-player-ctrl-subtitle')
     optional=page.locator('.fixture-optional')
@@ -131,7 +207,8 @@ def offline(playwright, checks):
         page.set_viewport_size({'width':width,'height':800})
         a, b = left.bounding_box(), right.bounding_box()
         assert a['x'] + a['width'] <= b['x'], (width, a, b)
-        assert right.evaluate("el=>getComputedStyle(el).borderRadius==='12px' && getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+    page.evaluate("document.documentElement.classList.add('bt-glass-mode')")
+    assert_control_backgrounds(page)
     page.locator('.bpx-player-ctrl-play').click()
     page.locator('.bpx-player-ctrl-volume').click()
     expect(page.locator('.bpx-player-ctrl-volume-icon')).to_be_hidden()
@@ -161,12 +238,16 @@ def offline(playwright, checks):
     page.locator('.bpx-player-container').evaluate("el=>el.classList.add('bpx-player-pc-app')")
     assert eplist.evaluate("el=>getComputedStyle(el).visibility==='visible' && el.getBoundingClientRect().width===36")
     player = page.locator('.bpx-player-container')
-    for mode in ('wide', 'web', 'full'):
+    bottom = page.locator('.bpx-player-control-bottom')
+    for mode in ('wide', 'web', 'full', 'normal'):
         player.evaluate('(el, mode) => { el.dataset.screen = mode }', mode)
-        assert right.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
+        assert bottom.evaluate("el=>getComputedStyle(el,'::before').backdropFilter==='none'"), mode
+        assert_control_backgrounds(page)
+        assert_progress_gap(page)
+    player.evaluate("el=>{el.dataset.ctrlHidden='true'}")
+    assert bottom.evaluate("el=>getComputedStyle(el,'::before').backdropFilter==='none'")
     player.evaluate("el=>{el.dataset.screen='mini'}")
     expect(right).to_be_hidden()
-    page.screenshot(path=str(OUTPUT/'fixture.png'))
 
     page.reload()
     page.set_content(FIXTURE.replace('__CSS__', css))
@@ -183,9 +264,13 @@ def offline(playwright, checks):
     expect(optional).to_be_hidden()
     left_box, right_box = left.bounding_box(), right.bounding_box()
     assert left_box['y'] + left_box['height'] <= right_box['y'], (left_box, right_box)
+    assert_progress_gap(page)
+    assert_control_shapes(page, 16)
     player.evaluate("el=>{el.dataset.ctrlHidden='true'}")
     expect(right).to_be_hidden()
-    checks.append('Desktop alignment, native menus and mode styling, plus compact wrapping and native visibility')
+    checks.append('Desktop and compact controls, native menus and modes keep local button backgrounds with a clear bottom mask')
+    assert_comment_decorations(page)
+    checks.append('Comment and reply decorations toggle while avatars and verification stay visible')
     browser.close()
 
 
@@ -206,6 +291,7 @@ def compact_live(page, checks):
         page.set_viewport_size({'width':width, 'height':844})
         page.evaluate('window.scrollTo(0,0)')
         reveal_controls(page)
+        assert_progress_gap(page)
         for control in ('play','quality','playbackrate','subtitle','volume','setting','pip','wide','web','full'):
             player.locator(f'.bpx-player-ctrl-{control}').first.click(trial=True)
         reveal_controls(page)
@@ -233,6 +319,8 @@ def compact_live(page, checks):
             if mode in ('web','full'):
                 expect(page.locator('#bilitube-watch-layer')).to_be_hidden()
                 reveal_controls(page)
+                assert_control_backgrounds(page)
+                assert_progress_gap(page)
                 player.locator('.bpx-player-control-bottom-center .bpx-player-dm-switch').first.click(trial=True)
             reveal_controls(page)
             control.click()
@@ -249,6 +337,50 @@ def compact_live(page, checks):
         page.evaluate('window.scrollTo(0,0)')
         expect(player).to_have_attribute('data-screen', 'normal')
     checks.append('768px and 960px PC windows: seek, native control menus, wide, web fullscreen, fullscreen and floating miniplayer. The PiP button remains clickable')
+
+
+def toolbar_preferences_live(page, checks):
+    page.set_viewport_size({'width':1440, 'height':900})
+    toolbar = page.locator('#arc_toolbar_report')
+    actions = ('like', 'coin', 'fav', 'share')
+    counts = {action: toolbar.locator(f'.video-{action} > .video-{action}-info') for action in actions}
+    context = page.context
+    worker = next((item for item in context.service_workers if item.url.endswith('/src/background.js')), None)
+    if worker is None:
+        worker = context.wait_for_event('serviceworker', predicate=lambda item: item.url.endswith('/src/background.js'), timeout=15000)
+    options = context.new_page()
+    options_url = worker.url.removesuffix('/src/background.js') + '/src/options/options.html#playback'
+    try:
+        options.goto(options_url, wait_until='domcontentloaded')
+        preference = options.locator('#watchActionCounts')
+        expect(preference).to_have_value('all')
+        html = page.locator('html')
+        expect(html).to_have_attribute('data-bt-watch-action-counts', 'all')
+        for mode, visible in [('likes', ('like',)), ('hidden', ()), ('all', actions)]:
+            preference.select_option(mode)
+            expect(html).to_have_attribute('data-bt-watch-action-counts', mode)
+            for action, count in counts.items():
+                expect(count).to_have_css('clip-path', 'none' if action in visible else 'inset(50%)')
+                if action in visible:
+                    expect(count).not_to_have_css('width', '0px')
+            page.bring_to_front()
+            page.mouse.move(0, 0)
+            if mode == 'likes':
+                toolbar.screenshot(path=str(OUTPUT/'toolbar-actions-likes.png'))
+            if mode == 'hidden':
+                for action in actions:
+                    button = toolbar.locator(f'.video-{action}')
+                    box = button.bounding_box()
+                    assert abs(box['width'] - box['height']) < 1, (action, box)
+        # Leave the count-free style in place for the native hit-testing below.
+        preference.select_option('hidden')
+        expect(html).to_have_attribute('data-bt-watch-action-counts', 'hidden')
+        options.reload(wait_until='domcontentloaded')
+        expect(preference).to_have_value('hidden')
+    finally:
+        options.close()
+        page.bring_to_front()
+    checks.append('Watch settings live-update all three count modes, shrink hidden actions to icon buttons and persist on reload')
 
 
 def toolbar_live(page, checks):
@@ -284,6 +416,18 @@ def toolbar_live(page, checks):
     checks.append('Real Bilibili toolbar at 1440px and 768px: short like, coin, favorite and held like reach the logged-out gate. Native share opens within the viewport')
 
 
+def hover_after_optional_login_prompt(page, control):
+    try:
+        control.hover(timeout=2500)
+    except PlaywrightTimeoutError:
+        prompt = page.locator('.bili-mini-mask:visible').first
+        if not prompt.is_visible():
+            raise
+        prompt.locator('.bili-mini-close-icon').click()
+        expect(prompt).to_be_hidden()
+        control.hover()
+
+
 def live(playwright, checks):
     with tempfile.TemporaryDirectory(prefix='bilitube-watch-controls-') as profile, ExitStack() as cleanup:
         context = playwright.chromium.launch_persistent_context(
@@ -295,12 +439,14 @@ def live(playwright, checks):
         page.bring_to_front()
         page.set_default_timeout(8000)
         page.goto('https://www.bilibili.com/video/BV1eKem6VErq',wait_until='domcontentloaded',timeout=30000)
-        page.wait_for_selector('.bt-native-watch-player-host .bpx-player-control-bottom',timeout=30000)
+        page.wait_for_selector('.bt-native-watch-player-host .bpx-player-control-bottom-right .bpx-player-ctrl-btn',state='attached',timeout=30000)
         page.wait_for_function("document.querySelector('video') && document.querySelector('video').readyState >= 2",timeout=30000)
         reveal_controls(page)
         page.wait_for_function("document.documentElement.classList.contains('bt-watch-ready')")
         video = page.locator('video').first
         play = page.locator('.bpx-player-ctrl-play').first
+        assert_control_shapes(page, 20)
+        assert_control_backgrounds(page)
         time_alignment=page.locator('.bpx-player-ctrl-time').first.evaluate('''el=>{
           const a=el.getBoundingClientRect(),label=el.querySelector('.bpx-player-ctrl-time-label'),range=document.createRange();
           range.selectNodeContents(label);const b=range.getBoundingClientRect();
@@ -353,6 +499,7 @@ def live(playwright, checks):
             page.locator(button).first.click()
             page.wait_for_function('mode=>document.documentElement.classList.contains(mode)', arg=mode)
             reveal_controls(page)
+            assert_control_backgrounds(page)
             page.locator(button).first.click()
             page.wait_for_function('mode=>!document.documentElement.classList.contains(mode)', arg=mode)
         checks.append('Public video in an isolated, logged-out browser: play/pause, volume, time entry, quality menu, settings switch, desktop sizing, wide and web fullscreen')
@@ -380,7 +527,7 @@ def live(playwright, checks):
             time_alignment=page.locator('.bpx-player-ctrl-time').first.evaluate('''el=>{const a=el.getBoundingClientRect(),range=document.createRange();range.selectNodeContents(el.querySelector('.bpx-player-ctrl-time-label'));const b=range.getBoundingClientRect();return {horizontal:Math.abs((a.left+a.width/2)-(b.left+b.width/2)),vertical:Math.abs((a.top+a.height/2)-(b.top+b.height/2))}}''')
             assert time_alignment['horizontal']<1.5 and time_alignment['vertical']<3,(width,time_alignment)
         page.set_viewport_size({'width':1600,'height':1000})
-        subtitle.hover()
+        hover_after_optional_login_prompt(page, subtitle)
         menu=subtitle.locator('.bpx-player-ctrl-subtitle-menu').first
         expect(menu).to_be_visible()
         assert menu.evaluate("el=>getComputedStyle(el).borderRadius==='12px'")
@@ -391,6 +538,7 @@ def live(playwright, checks):
         page.reload(wait_until='domcontentloaded')
         page.wait_for_function("document.querySelector('video')?.readyState >= 2",timeout=30000)
         compact_live(page, checks)
+        toolbar_preferences_live(page, checks)
         toolbar_live(page, checks)
 
 

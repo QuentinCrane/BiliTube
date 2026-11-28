@@ -2,6 +2,21 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Data = require('../src/core/data.js');
 
+test('forwarded dynamics preserve both the shared post and the original discussion target',()=>{
+  const [post]=Data.normalizeDynamic({code:0,data:{items:[{
+    id_str:'101',modules:{module_dynamic:{desc:{text:'My comment'}}},
+    orig:{id_str:'99',modules:{module_author:{name:'Creator'},module_dynamic:{major:{archive:{title:'Original video'}}}}},
+  }]}});
+  assert.equal(post.href,'https://t.bilibili.com/101');
+  assert.equal(post.text,'My comment');
+  assert.deepEqual(post.original,{author:'Creator',text:'Original video',href:'https://t.bilibili.com/99'});
+});
+
+test('media search routes media and season ids independently',()=>{
+  const items=Data.normalizeSearchMedia({code:0,data:{result:[{title:'Details',media_id:8},{title:'Player',media_id:8,season_id:10}]}});
+  assert.deepEqual(items.map(item=>item.href),['https://www.bilibili.com/bangumi/media/md8','https://www.bilibili.com/bangumi/play/ss10']);
+});
+
 test('normalizes home recommendation into navigable creator-aware card', () => {
   const out = Data.normalizeHome({ code: 0, data: { item: [{
     bvid: 'BV1TEST123', title: '测试视频', pic: 'http://i0.hdslb.com/a.jpg', duration: 125,
@@ -70,10 +85,31 @@ test('search cards retain result fields and fill missing details from video meta
   assert.equal(api.cid,34);assert.equal(native.cid,0);
   const detail=Data.normalizeSearchDetail({code:0,data:{aid:12,pages:[{cid:34}],owner:{mid:42,name:'作者',face:'//i0.hdslb.com/face.jpg'},stat:{view:12345},pubdate:now-86400,desc:'视频简介'}},now);
   assert.equal(detail.avatar,'https://i0.hdslb.com/face.jpg');assert.equal(detail.authorHref,'https://space.bilibili.com/42');assert.equal(detail.description,'视频简介');assert.equal(detail.meta,api.meta);
+  assert.equal(detail.publishedText,'1天前');
   assert.equal(detail.cid,34);
   assert.equal(Data.normalizeSearchDetail({code:-403}),null);
 });
 
+test('comprehensive search keeps the latest two distinct creator uploads and supports flat video results', () => {
+  const now = 1_800_000_000;
+  const latest = { bvid:'BVlatest', title:'<em>新投稿</em>', desc:'简介', play:256, pubdate:now-3600, duration:125 };
+  const older = { bvid:'BVolder', title:'之前的投稿', pubdate:now-86400 };
+  const creator = { mid:42, uname:'<em>作者</em>', upic:'//i0.hdslb.com/face.jpg', res:[older,latest,latest,{ bvid:'BVthird', title:'第三条', pubdate:now-172800 },null] };
+  const video = { ...latest, meta:'256播放' };
+  const grouped = Data.normalizeSearchAll({code:0,data:{result:[{result_type:'bili_user',data:[creator]}, {result_type:'video',data:[video]}]}},now);
+  const flat = Data.normalizeSearchAll({code:0,data:{result:[video]}},now);
+  assert.deepEqual(grouped.videos,flat.videos);
+  assert.deepEqual(flat.users,[]);
+  assert.equal(flat.videos[0].meta,'256播放 · 1小时前');
+  const uploads = grouped.users[0].uploads;
+  assert.deepEqual(uploads.map(item=>item.bvid),['BVlatest','BVolder']);
+  assert.equal(uploads[0].title,'新投稿');
+  assert.equal(uploads[0].duration,'2:05');
+  assert.equal(uploads[0].description,'简介');
+  assert.equal(uploads[0].author,'作者');
+  assert.equal(uploads[0].authorHref,'https://space.bilibili.com/42');
+  assert.equal(uploads[0].avatar,'https://i0.hdslb.com/face.jpg');
+});
 
 test('normalizes dynamic feed video and text cards without DOM selectors', () => {
   const list = Data.normalizeDynamic({ code: 0, data: { items: [
@@ -113,7 +149,7 @@ test('normalizes watch later API list into progress-aware video cards', () => {
 });
 
 test('normalizes favorite folders and favorite resources', () => {
-  const folders = Data.normalizeFavoriteFolders({ code:0, data:{ list:[{id:11,title:'摄影',media_count:24,cover:'//i0.hdslb.com/f.jpg'}] } });
+  const folders = Data.normalizeFavoriteFolders({ code:0, data:{ list:[null,{}, {id:11,title:'摄影',media_count:24,cover:'//i0.hdslb.com/f.jpg'}] } });
   assert.equal(folders[0].id, '11');
   assert.equal(folders[0].count, 24);
   const items = Data.normalizeFavoriteResources({ code:0, data:{ medias:[{id:1,bvid:'BV1FAV',title:'收藏视频',cover:'//i0.hdslb.com/c.jpg',duration:61,upper:{mid:3,name:'作者',face:'//i0.hdslb.com/a.jpg'},cnt_info:{play:5000}}] } });
