@@ -6,19 +6,50 @@ const vm = require('node:vm');
 
 const source = fs.readFileSync(path.join(__dirname, '../src/background.js'), 'utf8');
 
-test('simultaneous settings patches from content and options preserve stored fields',async()=>{
-  const stored={bilitubeCoreSettings:{enabled:true,theme:'light'}};
+function storageHarness(stored) {
   let receive;
   const local={get:async()=>structuredClone(stored),set:async patch=>Object.assign(stored,patch)};
   vm.runInNewContext(source,{chrome:{storage:{local},runtime:{onMessage:{addListener:fn=>{receive=fn;}}}}});
-  const update=patch=>new Promise(resolve=>receive({source:'bilitube-control',type:'update-settings',patch},{},resolve));
+  return (type, fields)=>new Promise(resolve=>{
+    assert.equal(receive({source:'bilitube-control',type,...fields},{},resolve),true);
+  });
+}
+
+test('simultaneous settings patches from content and options preserve stored fields',async()=>{
+  const stored={bilitubeCoreSettings:{enabled:true,theme:'light'}};
+  const control=storageHarness(stored);
+  const update=patch=>control('update-settings',{patch});
   const replies=await Promise.all([update({theme:'dark'}),update({glassMode:true})]);
   assert.ok(replies.every(reply=>reply.ok));
   assert.deepEqual({...stored.bilitubeCoreSettings},{enabled:true,theme:'dark',glassMode:true});
 });
 
+test('sidebar edits on two settings pages preserve independent and existing choices',async()=>{
+  const stored={bilitubeSidebarHiddenItems:['from-older-version','movies']};
+  const control=storageHarness(stored);
+  await Promise.all([
+    control('update-sidebar',{patch:{home:false,movies:true}}),
+    control('update-sidebar',{patch:{history:false}}),
+  ]);
+  assert.deepEqual(Array.from(stored.bilitubeSidebarHiddenItems),['from-older-version','home','history']);
+});
+
+test('search history edits serialize and clearing the shared list prevents legacy copies returning',async()=>{
+  const stored={};
+  const control=storageHarness(stored);
+  const edit=(action,keyword,legacy=['old-domain'])=>control('update-search-history',{edit:{action,keyword},legacy});
+  await Promise.all([edit('add','first'),edit('add','second')]);
+  assert.deepEqual(Array.from(stored.bilitube_search_history,row=>row.value),['second','first','old-domain']);
+  await Promise.all([edit('add','third'),edit('remove','first')]);
+  assert.deepEqual(Array.from(stored.bilitube_search_history,row=>row.value),['third','second','old-domain']);
+  await edit('clear');
+  await edit('add','current',['old-domain','other-origin']);
+  assert.deepEqual(Array.from(stored.bilitube_search_history,row=>row.value),['current']);
+});
+
 function createHarness(mockFetch) {
   const urls = [];
+  const storageWrites = [];
   let listener = null;
   const sandbox = {
     URL,
@@ -36,17 +67,17 @@ function createHarness(mockFetch) {
       if (mockFetch) return mockFetch(String(url), options);
       return { ok:true, json:async()=>({ code:0, data:{ item:[], list:[], cursor:{} } }) };
     },
-    chrome:{ runtime:{ onMessage:{ addListener(fn){ listener=fn; } } } },
+    chrome:{ storage:{local:{set:async fields=>storageWrites.push(fields)}}, runtime:{ onMessage:{ addListener(fn){ listener=fn; } } } },
   };
   vm.runInNewContext(source, sandbox, { filename:'background.js' });
-  async function request(type, params={}) {
+  async function request(type, params={}, sender={documentId:'fixture-document'}) {
     return new Promise((resolve, reject) => {
       if (!listener) return reject(new Error('listener missing'));
-      const async = listener({ source:'bilitube-api', type, params }, {}, response => resolve(response));
+      const async = listener({ source:'bilitube-api', type, params }, sender, response => resolve(response));
       if (!async) reject(new Error('listener did not stay open'));
     });
   }
-  return { urls, request };
+  return { urls, request, storageWrites };
 }
 
 test('refresh bypasses cached reads and invalidates later pages of that feed',async()=>{
@@ -56,6 +87,17 @@ test('refresh bypasses cached reads and invalidates later pages of that feed',as
   await h.request('dynamic',{offset:'',forceFresh:true});assert.equal(h.urls.length,3);
   await h.request('dynamic',{offset:'next'});assert.equal(h.urls.length,4);
   await h.request('dynamic',{offset:'next'});assert.equal(h.urls.length,4);
+});
+
+test('favorite resources load from the first usable folder, including a media_id-only folder', async () => {
+  const folders = [null, {}, {id:'unavailable'}, {media_id:42, title:'Default'}, {id:43, title:'Other'}];
+  const h = createHarness(async url => ({ok:true, json:async () => ({
+    code:0, data:url.includes('/folder/') ? {list:folders} : {medias:[{bvid:'BVfavorite'}]},
+  })}));
+  const response = await h.request('favorites', {mid:'123'});
+  assert.equal(response.data.mediaId, '42');
+  assert.equal(response.data.resources.data.medias[0].bvid, 'BVfavorite');
+  assert.ok(h.urls.some(url => new URL(url).searchParams.get('media_id') === '42'));
 });
 
 test('home followed shelf and Dynamic share the first read, including its in-flight request', async () => {
@@ -94,6 +136,86 @@ test('watch-later mutations and page-origin fallback invalidate cached lists', a
   await h.request('watchlater');assert.equal(reads,2);
   await h.request('watchlater-invalidate');
   await h.request('watchlater');assert.equal(reads,3);
+});
+
+test('Watch Later notifies other tabs after successful writes and same-site writes only', async () => {
+  let code=-101;
+  const h=createHarness(async()=>({ok:true,json:async()=>({code})}));
+  const params={aid:42,bvid:'BVtest',csrf:'fixture',clientId:'first-page'};
+  await h.request('watchlater-toggle',params);
+  assert.equal(h.storageWrites.length,0);
+  code=0;
+  await h.request('watchlater-toggle',params);
+  await h.request('watchlater-invalidate',{clientId:'second-page'});
+  const notices=h.storageWrites.map(fields=>fields.bilitubeWatchLaterUpdated);
+  assert.deepEqual(notices.map(notice=>notice.clientId),['first-page','second-page']);
+  assert.notEqual(notices[0].revision,notices[1].revision);
+  assert.deepEqual(Object.keys(notices[0]).sort(),['clientId','revision']);
+});
+
+test('Watch Later lists are not reused by newly opened pages from another session', async () => {
+  let bvid='BVA';
+  const h=createHarness(async()=>({ok:true,json:async()=>({code:0,data:{list:[{bvid}]}})}));
+  const a={documentId:'first'}, b={documentId:'second'};
+  assert.equal((await h.request('watchlater',{},a)).data.data.list[0].bvid,'BVA');
+  bvid='BVB';
+  assert.equal((await h.request('watchlater',{},b)).data.data.list[0].bvid,'BVB');
+  assert.equal((await h.request('watchlater',{},a)).data.data.list[0].bvid,'BVA');
+  assert.equal((await h.request('watchlater',{forceFresh:true},a)).data.data.list[0].bvid,'BVB');
+  bvid='BVC';
+  assert.equal((await h.request('watchlater',{},{})).data.data.list[0].bvid,'BVC');
+  await h.request('watchlater-invalidate');
+  assert.equal((await h.request('watchlater',{},b)).data.data.list[0].bvid,'BVC');
+});
+
+test('new documents cannot inherit another document’s personalized data', async () => {
+  let session = 'first';
+  const h=createHarness(async url => ({ok:true, json:async () => ({
+    code:0, data:url.includes('/fav/folder/') ? {session,list:[{id:42}]} : {session},
+  })}));
+  const older={documentId:'older'}, current={documentId:'current'};
+  const read = async (type, params, sender) => (await h.request(type,params,sender)).data;
+  const source = async (type, params, sender) => {
+    const payload = await read(type,params,sender);
+    return (payload.followed || payload.resources || payload).data.session;
+  };
+  const reads = [
+    ['account',{}], ['subscriptions',{}], ['dynamic',{}], ['home-sections',{sections:['followed']}],
+    ['favorites',{mid:123}], ['space-profile',{mid:123}], ['space-relations',{mid:123,kind:'fans'}],
+  ];
+  for (const [type, params] of reads) assert.equal(await source(type,params,older),'first');
+  session='second';
+  for (const [type, params] of reads) assert.equal(await source(type,params,current),'second',type);
+  assert.equal(await source('dynamic',{},older),'first');
+  assert.equal(await source('dynamic',{forceFresh:true},older),'second');
+});
+
+test('a new session in the same document reads fresh personalized results', async () => {
+  let session='first';
+  const h=createHarness(async()=>({ok:true,json:async()=>({code:0,data:{session}})}));
+  const requests=[['account',{}],['home',{page:1}],['dynamic',{}],['search',{keyword:'fixture'}],['space-profile',{mid:42}]];
+  for(const [type,params] of requests)assert.equal((await h.request(type,params)).data.data.session,'first');
+  session='second';
+  for(const [type,params] of requests)assert.equal((await h.request(type,{...params,sessionVersion:1})).data.data.session,'second',type);
+  for(const [type,params] of requests)assert.equal((await h.request(type,{...params,sessionVersion:1})).data.data.session,'second',type);
+});
+
+test('a successful follow, including the same-site fallback, invalidates all cached copies of that creator profile', async () => {
+  let following = false;
+  const h=createHarness(async (url, options) => ({ok:true, json:async () => {
+    if (options.method === 'POST') following = true;
+    return {code:0,data:{following}};
+  }}));
+  const sources=[{documentId:'first'},{documentId:'second'}];
+  const read = async (source, mid=42) => (await h.request('space-profile',{mid},source)).data.data.following;
+  assert.deepEqual(await Promise.all(sources.map(source=>read(source))),[false,false]);
+  assert.equal(await read(sources[0],43),false);
+  await h.request('space-follow',{mid:42,csrf:'fixture',following:false},sources[0]);
+  assert.deepEqual(await Promise.all(sources.map(source=>read(source))),[true,true]);
+  assert.equal(await read(sources[0],43),false);
+  following=false;
+  await h.request('space-profile-invalidate',{mid:42},sources[1]);
+  assert.deepEqual(await Promise.all(sources.map(source=>read(source))),[false,false]);
 });
 
 test('Watch Later tries the legacy endpoint after the web endpoint fails at HTTP level', async () => {
@@ -149,6 +271,17 @@ test('silent preview uses the smallest AVC stream and keeps a distinct CDN mirro
   const request = new URL(h.urls[0]);
   assert.equal(request.searchParams.get('fnval'), '16');
   assert.equal(request.searchParams.get('cid'), '42');
+});
+
+test('preview chooses the next playable AVC stream when the smallest variant has no URL', async () => {
+  const h = createHarness(async url => ({ok:true, json:async () => ({code:0,data:
+    new URL(url).searchParams.get('fnval')==='16'
+      ? {dash:{video:[{codecid:7,bandwidth:64},{codecid:7,bandwidth:128,base_url:'https://cdn.bilivideo.com/play.m4s'}]}}
+      : {durl:[]},
+  })}));
+  const {data}=await h.request('preview',{bvid:'BVtest',cid:42});
+  assert.equal(data.url,'https://cdn.bilivideo.com/play.m4s');
+  assert.equal(h.urls.length,1);
 });
 
 test('preview keeps the direct MP4 lookup when there is no usable AVC stream', async () => {

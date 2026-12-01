@@ -15,6 +15,7 @@ OUTPUT = ROOT / 'output' / 'playwright' / 'refresh-experience'
 
 FIXTURE = r"""
 window.__holdKind=location.hostname==='t.bilibili.com'?'append':'';window.__heldReads=[];window.__version=0;window.__failReads=false;window.__empty=false;
+window.__watchProgress=0;window.__watchDuration=512;
 window.__suggestionReply=null;window.__refreshRequests=[];window.__detailActive=0;window.__detailMax=0;
 const titles=['带着相机去山里，记录秋天的一天','给桌面留一点空白：我的工作空间','花了三个月，终于做出了这段动画','城市散步计划｜找一家街角咖啡馆','从零开始理解光线与色彩','如果周末只有一天，你会去哪里？','一个人的厨房，也要认真吃饭','那些让人忍不住循环的现场','在家就能完成的摄影练习','走进博物馆，看看时间留下的痕迹','关于一台老相机的故事','慢下来，听听生活的声音'];
 const names=['山野记录','桌面研究所','帧间漫游','周末去哪里','光线笔记','一路向南'];
@@ -43,7 +44,7 @@ chrome.runtime.sendMessage=(message,done)=>{
  if(type==='subscriptions')data={code:0,data:{items:titles.slice(0,10).map((_,i)=>({
   author:{mid:1000+i,name:names[i%names.length],face:`https://fixture.invalid/avatar/${i}.svg`,live_status:i===0?1:0},has_update:i%2===1
  }))}};
- if(type==='watchlater')data={code:0,data:{list:list.slice(0,5).map(item=>({...item,duration:512}))}};
+ if(type==='watchlater')data={code:0,data:{list:list.slice(0,5).map(item=>({...item,duration:window.__watchDuration,progress:window.__watchProgress}))}};
  if(type==='favorites')data={mediaId:'42',page:params.page||1,hasMore:true,folders:{code:0,data:{list:[{id:42,title:'值得反复观看',media_count:58,cover:'https://fixture.invalid/cover/2.svg'},{id:43,title:'周末慢慢看',media_count:12}]}},resources:{code:0,data:{medias:list.map(item=>({...item,cover:item.pic,upper:{mid:123,name:item.author,face:item.owner.face},cnt_info:{play:item.play},duration:512}))}}};
  if(type==='space-profile')data={code:0,data:{card:{mid:params.mid,name:'ExtremelyLongChannelNameWithoutSpacesForNarrowWindowTestingAndVerification'},space:{l_img:'https://fixture.invalid/cover/0.svg'}}};
  if(type==='space-archives')data={code:0,data:{page:{count:48},list:{vlist:list}}};
@@ -209,6 +210,24 @@ def main():
         go('https://www.bilibili.com/list/watchlater')
         expect(page.locator('.bt-library-row')).to_have_count(5)
         screenshot('watchlater-light')
+        page.evaluate("window.__watchImage=document.querySelector('.bt-library-row img');window.__watchProgress=256;window.__watchDuration=1024")
+        page.locator('.bt-refresh-button').click()
+        first_watch=page.locator('.bt-library-row').first
+        expect(first_watch.locator('.bt-card-meta')).to_contain_text('25%')
+        expect(first_watch.locator('.bt-history-progress span')).to_have_attribute('style','width: 25%;')
+        expect(first_watch.locator('.bt-duration')).to_have_text('17:04')
+        assert page.evaluate("window.__watchImage===document.querySelector('.bt-library-row img')")
+        page.evaluate('window.__watchProgress=768')
+        page.locator('.bt-refresh-button').click()
+        expect(first_watch.locator('.bt-card-meta')).to_contain_text('75%')
+        expect(first_watch.locator('.bt-history-progress span')).to_have_attribute('style','width: 75%;')
+        page.evaluate('window.__watchProgress=0;window.__watchDuration=512')
+        page.locator('.bt-refresh-button').click()
+        expect(first_watch.locator('.bt-card-meta')).to_contain_text('0%')
+        expect(first_watch.locator('.bt-history-progress')).to_have_count(0)
+        expect(first_watch.locator('.bt-duration')).to_have_text('8:32')
+        assert page.evaluate("window.__watchImage===document.querySelector('.bt-library-row img')")
+        check('Watch Later refresh updates progress and duration while retaining the loaded cover')
         page.evaluate('window.__failReads=true');page.locator('.bt-refresh-button').click()
         expect(page.locator('.bt-refresh-status')).to_contain_text('未更新')
         expect(page.locator('.bt-library-row')).to_have_count(5)

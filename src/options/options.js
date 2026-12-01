@@ -17,7 +17,8 @@
   const sidebarGroupFields = [];
   const pendingWrites = new Map();
   const status = document.getElementById('status');
-  let statusTimer, sidebarWrites=0;
+  const pendingSidebarWrites = new Map();
+  let statusTimer, settingsRevision=0, sidebarRevision=0, savedSidebarItems=[];
   function apply(settings) {
     for (const id of ids) {
       const node=document.getElementById(id); if(!node) continue;
@@ -40,12 +41,14 @@
     const patch = {[id]:value};
     pendingWrites.set(id, patch);
     const finish = failed => {
-      if(pendingWrites.get(id)===patch)pendingWrites.delete(id);
+      if(pendingWrites.get(id)!==patch)return;
+      pendingWrites.delete(id);
       showSaveStatus(failed);
       if(failed){
+        const revision=settingsRevision;
         try {
           chrome.storage.local.get('bilitubeCoreSettings',stored=>{
-            if(!chrome.runtime.lastError)apply({...defaults,...stored?.bilitubeCoreSettings});
+            if(!chrome.runtime.lastError&&revision===settingsRevision)apply({...defaults,...stored?.bilitubeCoreSettings});
           });
         } catch {}
       }
@@ -62,27 +65,34 @@
       all.indeterminate=!all.checked&&items.some(item=>item.checked);
     }
   }
-  function applySidebar(value) {
-    const hidden=new Set(Array.isArray(value)?value:[]);
-    for(const [key,field] of sidebarFields)field.checked=!hidden.has(key);
+  function renderSidebar() {
+    const hidden=new Set(savedSidebarItems);
+    for(const [key,field] of sidebarFields)field.checked=pendingSidebarWrites.get(key)?.[key] ?? !hidden.has(key);
     updateSidebarGroupChecks();
     sidebarPanel.disabled=false;
   }
-  function saveSidebar() {
+  function saveSidebar(fields) {
+    const patch=Object.fromEntries(fields.map(field=>[field.dataset.sidebarItem,field.checked]));
+    for(const key of Object.keys(patch))pendingSidebarWrites.set(key,patch);
     updateSidebarGroupChecks();
-    const hidden=[];
-    for(const [key,field] of sidebarFields)if(!field.checked)hidden.push(key);
-    sidebarWrites++;
-    chrome.storage.local.set({[SIDEBAR_CONTENT_KEY]:hidden},()=>{
-      sidebarWrites--;
-      const failed = Boolean(chrome.runtime.lastError);
+    const finish=reply=>{
+      const failed=Boolean(chrome.runtime.lastError)||!reply?.ok;
       showSaveStatus(failed);
-      if(failed && !sidebarWrites){
+      const revision=sidebarRevision;
+      const settle=stored=>{
+        if(revision===sidebarRevision && Array.isArray(stored))savedSidebarItems=stored;
+        for(const key of Object.keys(patch))if(pendingSidebarWrites.get(key)===patch)pendingSidebarWrites.delete(key);
+        renderSidebar();
+      };
+      try {
         chrome.storage.local.get(SIDEBAR_CONTENT_KEY, stored => {
-          if(!sidebarWrites && !chrome.runtime.lastError)applySidebar(stored?.[SIDEBAR_CONTENT_KEY]);
+          settle(chrome.runtime.lastError ? reply?.value : stored?.[SIDEBAR_CONTENT_KEY] || []);
         });
-      }
-    });
+      } catch { settle(reply?.value); }
+    };
+    try {
+      chrome.runtime.sendMessage({source:'bilitube-control',type:'update-sidebar',patch},finish);
+    } catch { finish(null); }
   }
   function addSidebarGroup(group) {
     const title=T(group.key,group.label);
@@ -102,12 +112,12 @@
       label.append(field,e('span','',T(item.key,item.label)));
       list.append(label);
       sidebarFields.set(item.key,field);
-      field.addEventListener('change',saveSidebar);
+      field.addEventListener('change',()=>saveSidebar([field]));
       return field;
     });
     all.addEventListener('change',()=>{
       for(const field of items)field.checked=all.checked;
-      saveSidebar();
+      saveSidebar(items);
     });
     sidebarGroupFields.push({all,items});
     panel.append(e('summary','',title),list);
@@ -118,12 +128,21 @@
     for(const item of group.items)if(item.items)addSidebarGroup(item);
   }
   chrome.storage.local.get(['bilitubeCoreSettings',SIDEBAR_CONTENT_KEY], (result={}) => {
-    apply({ ...defaults, ...(result.bilitubeCoreSettings || {}) });
-    applySidebar(result[SIDEBAR_CONTENT_KEY]);
+    if(!settingsRevision)apply({ ...defaults, ...(result.bilitubeCoreSettings || {}) });
+    if(!sidebarRevision && Array.isArray(result[SIDEBAR_CONTENT_KEY]))savedSidebarItems=result[SIDEBAR_CONTENT_KEY];
+    renderSidebar();
   });
   chrome.storage.onChanged.addListener((changes,area)=>{
-    if(area==='local'&&changes.bilitubeCoreSettings)apply({...defaults,...changes.bilitubeCoreSettings.newValue});
-    if(area==='local'&&changes[SIDEBAR_CONTENT_KEY]&&!sidebarWrites)applySidebar(changes[SIDEBAR_CONTENT_KEY].newValue);
+    if(area==='local'&&changes.bilitubeCoreSettings){
+      settingsRevision++;
+      apply({...defaults,...changes.bilitubeCoreSettings.newValue});
+    }
+    if(area==='local'&&changes[SIDEBAR_CONTENT_KEY]){
+      const value=changes[SIDEBAR_CONTENT_KEY].newValue;
+      sidebarRevision++;
+      savedSidebarItems=Array.isArray(value)?value:[];
+      renderSidebar();
+    }
   });
   for (const id of ids) document.getElementById(id).addEventListener('change', save);
 

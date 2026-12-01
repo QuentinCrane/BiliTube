@@ -49,6 +49,32 @@
       if(node.isConnected&&typeof parent.moveBefore==='function')parent.moveBefore(node,before);
       else parent.insertBefore(node,before);
     }
+    function syncRetainedMedia(node,next){
+      // Keep the image and any live preview connected, but refresh the
+      // metadata painted over them when a later response changes the item.
+      const currentThumb=node.querySelector('.bt-thumb');
+      const nextThumb=next.querySelector('.bt-thumb');
+      if(currentThumb&&nextThumb){
+        for(const selector of ['.bt-duration','.bt-history-progress']){
+          const current=currentThumb.querySelector(selector),replacement=nextThumb.querySelector(selector);
+          if(current&&replacement)current.replaceWith(replacement);
+          else if(current)current.remove();
+          else if(replacement)currentThumb.append(replacement);
+        }
+      }
+      const currentLink=node.matches('a')?node:node.querySelector('.bt-thumb-link,.bt-search-thumb');
+      const nextLink=next.matches('a')?next:next.querySelector('.bt-thumb-link,.bt-search-thumb');
+      if(currentLink&&nextLink)for(const name of ['href','target','rel']){
+        if(nextLink.hasAttribute(name))currentLink.setAttribute(name,nextLink.getAttribute(name));
+        else currentLink.removeAttribute(name);
+      }
+      const currentButton=node.querySelector('.bt-watchlater-quick');
+      const nextButton=next.querySelector('.bt-watchlater-quick');
+      if(currentButton&&nextButton){
+        currentButton.dataset.bvid=nextButton.dataset.bvid;
+        currentButton.dataset.aid=nextButton.dataset.aid;
+      }
+    }
     function children(parent,source){
       const old=Array.from(parent.childNodes),desired=Array.from(source.childNodes);
       const unkeyed=new Map();
@@ -72,7 +98,7 @@
           if(next.__btSearchSource)node.__btSearchSource=next.__btSearchSource;
           if(node.nodeType===3){if(node.nodeValue!==next.nodeValue)node.nodeValue=next.nodeValue;}
           else if(node.__btCardSignature&&node.__btCardSignature===next.__btCardSignature){/* unchanged card */}
-          else if(node.__btMediaKey&&node.__btMediaKey===next.__btMediaKey){/* retain image and playing preview */}
+          else if(node.__btMediaKey&&node.__btMediaKey===next.__btMediaKey)syncRetainedMedia(node,next);
           else if(node.tagName==='INPUT'&&node.dataset.btPreserveDraft==='true'&&next.dataset.btPreserveDraft==='true'){
             // Keep an in-progress search and its focus when results arrive.
           }
@@ -81,9 +107,11 @@
             // A new thumbnail needs the load and fallback handlers for its own URL.
             parent.replaceChild(next,node);used.delete(node);used.add(next);node=next;track(node);
           }else{
+            const previewActive=node.classList?.contains('bt-preview-active');
             if(next.__btAction)node.__btAction=next.__btAction;
             for(const attr of Array.from(node.attributes))if(!next.hasAttribute(attr.name))node.removeAttribute(attr.name);
             for(const attr of Array.from(next.attributes))if(node.getAttribute(attr.name)!==attr.value)node.setAttribute(attr.name,attr.value);
+            if(previewActive)node.classList.add('bt-preview-active');
             children(node,next);node.__btCardSignature=next.__btCardSignature;node.__btMediaKey=next.__btMediaKey;node.__btCardItem=next.__btCardItem;
             if(node.__btPreviewHost&&!node.__btPreviewHost.isConnected&&next.__btPendingPreview){node.__btPendingPreview=next.__btPendingPreview;node.__btPreviewHost=next.__btPendingPreview.host;}
             track(node);
@@ -91,7 +119,12 @@
         }else if(node.nodeType===1){children(node,node);}
         cursor=node.nextSibling;
       }
-      for(const node of old)if(!used.has(node))removals.push(node);
+      for(const node of old)if(!used.has(node)){
+        // Preview layers are owned by the preview controller, not the staged
+        // render. A cover change must not detach an active or loading video.
+        if(parent.classList?.contains('bt-thumb')&&node.classList?.contains('bt-preview-layer'))continue;
+        removals.push(node);
+      }
     }
     if(hooks&&typeof hooks.beforeApply==='function')hooks.beforeApply(target,fresh);
     children(target,fresh);

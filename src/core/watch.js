@@ -295,8 +295,8 @@
     }
 
     function ensureWatchLaterButton() {
-      if (!authorRow || !watchData || !watchData.bvid || !callbacks.toggleWatchLater) return false;
-      const item = { bvid:String(watchData.bvid), aid:Number(watchData.aid || 0), title:String(watchData.title || '') };
+      if (!authorRow || !watchData || (!watchData.bvid && !watchData.aid) || !callbacks.toggleWatchLater) return false;
+      const item = { bvid:String(watchData.bvid || ''), aid:Number(watchData.aid || 0), title:String(watchData.title || '') };
       const actions = authorRow.querySelector('.bt-watch-author-actions') || authorRow;
       let button = authorRow.querySelector('.bt-watchlater-watch');
       if (!button) {
@@ -318,7 +318,8 @@
           }
           try {
             const next = await callbacks.toggleWatchLater(nextItem, button);
-            if (typeof next === 'boolean' && button.dataset.bvid === nextItem.bvid) syncWatchLaterButton(button, next);
+            const sameVideo = nextItem.bvid ? button.dataset.bvid === nextItem.bvid : Number(button.dataset.aid) === nextItem.aid;
+            if (typeof next === 'boolean' && sameVideo) syncWatchLaterButton(button, next);
           } catch {
             if (callbacks.showToast) callbacks.showToast(T('watch_later_error','稍后再看操作失败'));
           } finally {

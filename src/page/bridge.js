@@ -5,6 +5,7 @@
 
   const SOURCE = 'bilitube-bridge-core';
   const CLIENT = 'bilitube-content-core';
+  const documentStartedAt=Date.now();
   const nativeData=new Map();
   const searchCategories=new Map([['','all'],['all','all'],['upuser','user'],['video','video'],['bangumi','bangumi'],['media_ft','media']]);
   function searchContext(){
@@ -84,34 +85,38 @@
         if(!category)return null;
         return {type:'search',params:{keyword:p.get('keyword')||'',category,page:Number(p.get('page')||1),order:p.get('order')||'totalrank',duration:Number(p.get('duration')||0)}};
       }
-      if(/^\/x\/web-interface\/(?:wbi\/)?index\/top\/feed\/rcmd$/.test(path))return {type:'home',params:{page:1}};
+      if(/^\/x\/web-interface\/(?:wbi\/)?index\/top\/feed\/rcmd$/.test(path)){
+        const index=p.get('fresh_idx')??p.get('fresh_idx_1h');
+        return index===null||index==='0'||index==='1'?{type:'home',params:{page:1}}:null;
+      }
       if(/^\/x\/space\/(?:wbi\/)?arc\/search$/.test(path)){
         if(p.get('keyword') || Number(p.get('tid')) || (p.get('order')||'pubdate')!=='pubdate' || Number(p.get('ps')||30)!==30)return null;
         const page=Number(p.get('pn')||1);
         return {type:'space-archives',params:{mid:p.get('mid')||'',page},spaceArchive:page===1&&path==='/x/space/wbi/arc/search'};
       }
       if(path==='/x/relation/followings'||path==='/x/relation/fans'||path==='/x/relation/followers'){
-        if(path==='/x/relation/fans'&&p.get('offset'))return null;
+        if(p.get('offset') || (p.has('ps') && Number(p.get('ps'))!==50))return null;
         return {type:'space-relations',params:{mid:p.get('vmid')||'',kind:path.endsWith('/followings')?'following':'fans',page:Number(p.get('pn')||1)}};
       }
-      if(path==='/x/polymer/web-dynamic/v1/feed/all')return {type:'dynamic',params:{offset:p.get('offset')||''}};
+      if(path==='/x/polymer/web-dynamic/v1/feed/all'&&(!p.has('type')||p.get('type')==='all'))return {type:'dynamic',params:{offset:p.get('offset')||''}};
       if(/^\/x\/v2\/history\/toview(?:\/web)?$/.test(path))return {type:'watchlater',params:{page:1}};
     }catch{}
     return null;
   }
-  function saveNativeData(request,payload,href){
+  function saveNativeData(request,payload,href,startedAt=documentStartedAt){
     if(!request||!payload||payload.code!==0||!payload.data)return null;
-    const snapshot={type:request.type,params:request.params,payload,href};
+    const snapshot={type:request.type,params:request.params,payload,href,startedAt};
     const key=JSON.stringify([snapshot.type,snapshot.params,href]);
+    if(nativeData.get(key)?.startedAt>startedAt)return null;
     nativeData.delete(key);nativeData.set(key,snapshot);while(nativeData.size>8)nativeData.delete(nativeData.keys().next().value);
     return snapshot;
   }
-  function publishNativeData(request,payload,href){
-    const snapshot=saveNativeData(request,payload,href);
+  function publishNativeData(request,payload,href,startedAt){
+    const snapshot=saveNativeData(request,payload,href,startedAt);
     if(snapshot)post('native-data',snapshot);
     if(request.spaceArchive&&snapshot){
       const mid=request.params.mid.replace(/\D/g,'');
-      if(mid)post('space-archives',{mid,href,payload});
+      if(mid)post('space-archives',{mid,href,payload,startedAt});
     }
   }
   function captureInitialHome(){
@@ -236,9 +241,10 @@
       window.fetch = function bilitubeCoreObservedFetch(...args) {
         const input=args[0],raw=typeof input==='string'||input instanceof URL?String(input):input&&input.url;
         const href=location.href,observed=nativeRequest(raw,href);
+        const startedAt=observed?Date.now():0;
         const response=nativeFetch.apply(this,args);
         if(observed)response.then(result=>{
-          try{result.clone().json().then(payload=>publishNativeData(observed,payload,href)).catch(()=>{});}catch{}
+          try{result.clone().json().then(payload=>publishNativeData(observed,payload,href,startedAt)).catch(()=>{});}catch{}
         },()=>{});
         return response;
       };
@@ -257,10 +263,13 @@
       xhr.send = function coreSend(...args) {
         const observed=observedRequests.get(this);
         if (observed) {
+          const startedAt=Date.now();
           this.addEventListener('loadend', () => {
+            if (observedRequests.get(this)!==observed) return;
+            observedRequests.delete(this);
             try {
               const payload = this.responseType === 'json' ? this.response : JSON.parse(this.responseText || 'null');
-              publishNativeData(observed.request,payload,observed.href);
+              publishNativeData(observed.request,payload,observed.href,startedAt);
             } catch {}
           }, { once: true });
         }
@@ -280,6 +289,21 @@
     const csrf = String(request.csrf || '');
     const mid = String(request.mid || '').replace(/\D/g, '');
     const signal = requestSignal();
+    if (request.action === 'account-read') {
+      let result = null;
+      try {
+        const response = await fetch('https://api.bilibili.com/x/web-interface/nav', {credentials:'include',cache:'no-store',signal});
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const payload = await response.json();
+        if (payload?.code === -101) result = {code:-101};
+        else if (payload?.code === 0 && payload.data) {
+          const {mid,uname,face,isLogin} = payload.data;
+          result = {code:0,data:{mid,uname,face,isLogin}};
+        }
+      } catch {}
+      post('write-result',{id,result});
+      return;
+    }
     if (request.action === 'watchlater-read') {
       let result = null;
       for (const path of ['/x/v2/history/toview/web','/x/v2/history/toview']) {

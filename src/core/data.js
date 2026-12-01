@@ -111,6 +111,9 @@
     return '';
   }
   function normalizeAccount(payload) {
+    if (payload?.code === -101 || payload?.code === 0 && payload.data?.isLogin === false) {
+      return { mid:'', name:'', face:'', isLogin:false };
+    }
     const data = payload && payload.code === 0 && payload.data ? payload.data : null;
     if (!data) return null;
     const mid = data.mid ? String(data.mid) : '';
@@ -136,6 +139,7 @@
       const publishedText = formatRelativeTime(publishedAt, nowSeconds);
       return {
         kind: 'video', bvid, title, category, categoryKey,
+        aid: Number(item.aid || (item.goto==='av' && item.id)) || 0,
         href: `https://www.bilibili.com/video/${bvid}`,
         thumbnail: mediaUrl(item.pic),
         // Feed payloads already carry the first page id; the Hover Preview uses
@@ -217,7 +221,7 @@
         following: kind === 'following',
       });
     }
-    const parsedTotal = Number(data.total);
+    const parsedTotal = Number(data.total ?? undefined);
     return {
       kind: kind === 'fans' ? 'fans' : 'following',
       page: Math.max(1, Number(page) || 1),
@@ -321,33 +325,40 @@
   function normalizeWatchLater(payload, nowSeconds = Math.floor(Date.now() / 1000)) {
     const items = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.list) ? payload.data.list : [];
     return items.map((item) => {
-      const owner = item && item.owner || {};
-      const bvid = String(item && (item.bvid || item.history && item.history.bvid) || '').trim();
-      const durationSeconds = Math.max(0, Number(item && item.duration || 0));
-      const rawProgress = Number(item && item.progress || 0);
-      const progressSeconds = rawProgress < 0 ? durationSeconds : Math.max(0, rawProgress);
-      if (!bvid || !item.title) return null;
+      if (!item?.title) return null;
+      const owner = item.owner || {};
+      const rawBvid = String(item.bvid || item.history?.bvid || '').trim();
+      const bvid = /^BV[0-9A-Za-z]+$/.test(rawBvid) ? rawBvid : '';
+      const rawAid = Number(item.aid);
+      const aid = Number.isSafeInteger(rawAid) && rawAid > 0 ? rawAid : 0;
+      if (!bvid && !aid) return null;
+      const href = `https://www.bilibili.com/video/${bvid || `av${aid}`}`;
+      const duration = Number(item.duration || 0);
+      const durationSeconds = Number.isFinite(duration) ? Math.max(0, duration) : 0;
+      const rawProgress = Number(item.progress || 0);
+      const progress = durationSeconds && Number.isFinite(rawProgress)
+        ? (rawProgress < 0 ? 1 : Math.min(1, rawProgress / durationSeconds)) : 0;
+      const percent = Math.round(progress * 100);
       return {
         kind:'video', bvid, title:String(item.title),
         // Every item is a normal video link. The list page is kept separately for library actions.
-        href:`https://www.bilibili.com/video/${bvid}`,
-        playHref:`https://www.bilibili.com/video/${bvid}`,
-        libraryHref:`https://www.bilibili.com/list/watchlater?bvid=${bvid}`,
+        href, playHref:href,
+        libraryHref:`https://www.bilibili.com/list/watchlater?${bvid ? `bvid=${bvid}` : `aid=${aid}`}`,
         thumbnail:mediaUrl(item.pic), duration:formatDuration(durationSeconds),
         author:String(owner.name || ''), avatar:mediaUrl(owner.face),
         authorHref:owner.mid ? `https://space.bilibili.com/${owner.mid}` : '',
         publishedAt:Number(item.pubdate || 0),
-        meta:[durationSeconds ? T('watched_percent',`已观看 ${Math.round(Math.min(1, progressSeconds / durationSeconds) * 100)}%`,[Math.round(Math.min(1, progressSeconds / durationSeconds) * 100)]) : '', formatRelativeTime(item.pubdate, nowSeconds)].filter(Boolean).join(' · '),
-        progress:durationSeconds ? Math.max(0, Math.min(1, progressSeconds / durationSeconds)) : 0,
-        aid:Number(item.aid || 0),
+        meta:[durationSeconds ? T('watched_percent',`已观看 ${percent}%`,[percent]) : '', formatRelativeTime(item.pubdate, nowSeconds)].filter(Boolean).join(' · '),
+        progress,
+        aid,
       };
     }).filter(Boolean);
   }
   function normalizeFavoriteFolders(payload) {
     const list = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.list) ? payload.data.list : [];
     return list.flatMap(item => {
-      const id = String(item?.id || item?.media_id || '');
-      if (!id) return [];
+      const id = String(item?.id || item?.media_id || '').trim();
+      if (!/^[1-9]\d*$/.test(id)) return [];
       return [{
         id, title:String(item.title || T('favorites_title','收藏夹')), count:Number(item.media_count || item.count || 0),
         cover:mediaUrl(item.cover), href:item.mid ? `https://space.bilibili.com/${item.mid}/favlist?fid=${id}&ftype=create` : '',

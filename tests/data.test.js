@@ -148,9 +148,44 @@ test('normalizes watch later API list into progress-aware video cards', () => {
   assert.equal(out[0].authorHref, 'https://space.bilibili.com/9');
 });
 
+test('home cards keep a known archive identifier for Watch Later without a video lookup', () => {
+  const list = [
+    {bvid:'BVdirect',title:'Direct ID',aid:42},
+    {bvid:'BVrecommendation',title:'Recommendation ID',goto:'av',id:43},
+    {business_info:{archive:{bvid:'BVembedded',title:'Embedded archive',aid:44}}},
+    {bvid:'BVunknown',title:'Unknown recommendation type',goto:'unknown',id:45},
+  ];
+  assert.deepEqual(Data.normalizeHome({code:0,data:{item:list}}).map(item=>item.aid),[42,43,44,0]);
+});
+
+test('Watch Later keeps playable legacy entries that only have an AV identifier', () => {
+  const list = [{aid:42,title:'Legacy video',duration:200,progress:-1}, {title:'Missing identifier'}];
+  const [item, ...remaining] = Data.normalizeWatchLater({code:0,data:{list}});
+  assert.equal(item.href, 'https://www.bilibili.com/video/av42');
+  assert.equal(item.libraryHref, 'https://www.bilibili.com/list/watchlater?aid=42');
+  assert.equal(item.progress, 1);
+  assert.equal(remaining.length, 0);
+});
+
+test('Watch Later renders a finite percentage when playback progress is missing or invalid', () => {
+  const list = [
+    {bvid:'BVmissing',title:'Missing progress',duration:90,progress:'unavailable'},
+    {bvid:'BVoverflow',title:'Overflow',duration:'1e400',progress:10},
+    {bvid:'BVcompleted',title:'Completed',duration:90,progress:-1},
+  ];
+  const items = Data.normalizeWatchLater({code:0,data:{list}});
+  assert.deepEqual(items.map(item=>item.progress),[0,0,1]);
+  assert.ok(items.every(item=>!item.meta.includes('NaN')));
+});
+
+test('a relationship page with no reported total counts its visible entries', () => {
+  const result = Data.normalizeSpaceRelations({code:0,data:{total:null,list:[{mid:7,uname:'Fixture'}]}},'fans');
+  assert.equal(result.total,1);
+});
+
 test('normalizes favorite folders and favorite resources', () => {
-  const folders = Data.normalizeFavoriteFolders({ code:0, data:{ list:[null,{}, {id:11,title:'摄影',media_count:24,cover:'//i0.hdslb.com/f.jpg'}] } });
-  assert.equal(folders[0].id, '11');
+  const folders = Data.normalizeFavoriteFolders({ code:0, data:{ list:[null,{}, {id:'invalid'}, {media_id:11,title:'摄影',media_count:24,cover:'//i0.hdslb.com/f.jpg'}] } });
+  assert.deepEqual(folders.map(folder => folder.id), ['11']);
   assert.equal(folders[0].count, 24);
   const items = Data.normalizeFavoriteResources({ code:0, data:{ medias:[{id:1,bvid:'BV1FAV',title:'收藏视频',cover:'//i0.hdslb.com/c.jpg',duration:61,upper:{mid:3,name:'作者',face:'//i0.hdslb.com/a.jpg'},cnt_info:{play:5000}}] } });
   assert.equal(items[0].href, 'https://www.bilibili.com/video/BV1FAV');

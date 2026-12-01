@@ -71,7 +71,7 @@
     if(active){a.classList.add('is-active');a.setAttribute('aria-current','page');}
     return a;
   }
-  function brand(callbacks){const a=e('a','bt-brand');a.href='https://www.bilibili.com/';const mark=e('span','bt-brand-mark');mark.textContent='▶';a.append(mark,e('strong','','BiliTube'));return a;}
+  function brand(){const a=e('a','bt-brand');a.href='https://www.bilibili.com/';a.setAttribute('aria-label','BiliTube');const mark=e('span','bt-brand-mark');mark.setAttribute('aria-hidden','true');a.append(mark,e('strong','','BiliTube'));return a;}
   function nativeHref(href){
     try { const url=new URL(href);url.searchParams.set('bilitube_native','1');return url.href; } catch { return ''; }
   }
@@ -106,10 +106,11 @@
   }
   function createTopbar(data={},callbacks={}) {
     const h=e('header','bt-topbar'); h.dataset.role='header'; const left=e('div','bt-topbar-left');
-    const menu=e('button','bt-icon-button');menu.type='button';menu.title=T('toggle_sidebar','切换侧栏');menu.setAttribute('aria-label',menu.title);menu.append(icon('menu'));menu.addEventListener('click',()=>callbacks.toggleSidebar&&callbacks.toggleSidebar());left.append(menu,brand(callbacks));
+    h.classList.toggle('bt-topbar-compact',Boolean(data.compactChrome));
+    const menu=e('button','bt-icon-button');menu.type='button';menu.title=T('toggle_sidebar','切换侧栏');menu.setAttribute('aria-label',menu.title);menu.append(icon('menu'));menu.addEventListener('click',()=>callbacks.toggleSidebar&&callbacks.toggleSidebar());left.append(menu,brand());
     const form=e('form','bt-search');form.action='https://search.bilibili.com/all';form.method='get';const input=e('input','bt-search-input');input.type='search';input.name='keyword';input.setAttribute('aria-label',T('search','搜索'));input.autocomplete='off';input.value=data.query||'';input.setAttribute('aria-autocomplete','list');
     const updateSearchTarget=route=>{
-      if(['watch','playlist-watch','bangumi-watch','course-watch'].includes(route)){form.setAttribute('target','_blank');form.setAttribute('rel','noopener');}
+      if(route==='watch'||String(route||'').endsWith('-watch')){form.setAttribute('target','_blank');form.setAttribute('rel','noopener');}
       else {form.removeAttribute('target');form.removeAttribute('rel');}
     };
     updateSearchTarget(data.route);
@@ -124,7 +125,9 @@
     const HISTORY_KEY='bilitube_search_history';
     let suggestionTimer=null,suggestionSeq=0,suggestionItems=[],optionNodes=[],activeIndex=-1,composing=false,focused=false;
     let wantsDefaultPanel=false;
+    let movingSearchFocus=false;
     let historyCache=null,historyLoading=null,historyExpanded=false,trendingData={title:'',items:[]},defaultRequested=false,trendingRequested=false;
+    let historyVersion=0,historyPending=false;
     let defaultWord='';
     const suggestionsEnabled=()=>!(data.settings&&data.settings.searchSuggestions===false);
     const updatePlaceholder=()=>{
@@ -151,37 +154,67 @@
       }catch{return [];}
     };
     const loadHistory=()=>{
-      if(historyCache)return Promise.resolve(historyCache);
+      if(historyPending)return Promise.resolve(historyCache);
       if(historyLoading)return historyLoading;
-      historyLoading=new Promise(resolve=>{
-        const fallback=()=>{historyCache=readLocalHistory();resolve(historyCache);};
-        try{
-          if(typeof chrome!=='undefined'&&chrome.storage&&chrome.storage.local){
-            chrome.storage.local.get(HISTORY_KEY,stored=>{
-              try{
-                if(chrome.runtime&&chrome.runtime.lastError)return fallback();
-                historyCache=normalizeHistory(normalizeHistory(stored&&stored[HISTORY_KEY]).concat(readLocalHistory()));
-                resolve(historyCache);
-              }catch{fallback();}
-            });
-            return;
-          }
-        }catch{}
-        fallback();
-      });
-      return historyLoading;
+      const version=historyVersion;
+      const task=new Promise(resolve=>{
+        if(typeof chrome==='undefined'||!chrome.storage?.local?.get){resolve(readLocalHistory());return;}
+        try {
+          chrome.storage.local.get(HISTORY_KEY,stored=>{
+            if(chrome.runtime?.lastError){resolve(null);return;}
+            const shared=stored?.[HISTORY_KEY];
+            if(Array.isArray(shared)){
+              try{localStorage.removeItem(HISTORY_KEY);}catch{}
+              resolve(normalizeHistory(shared));
+            }else resolve(readLocalHistory());
+          });
+        }catch{resolve(null);}
+      }).then(value=>{
+        if(version===historyVersion&&!historyPending&&value)historyCache=value;
+        return historyCache;
+      }).finally(()=>{if(historyLoading===task)historyLoading=null;});
+      historyLoading=task;return task;
     };
-    const persistHistory=(list)=>{
-      historyCache=normalizeHistory(list);
-      try{if(typeof chrome!=='undefined'&&chrome.storage&&chrome.storage.local)chrome.storage.local.set({[HISTORY_KEY]:historyCache});}catch{}
-      try{if(typeof localStorage!=='undefined')localStorage.setItem(HISTORY_KEY,JSON.stringify(historyCache));}catch{}
+    const editHistory=(action,keyword)=>{
+      const legacy=readLocalHistory();
+      const previous=historyCache||legacy;
+      const remaining=previous.filter(item=>item.value!==keyword);
+      historyCache=action==='clear'?[]:action==='remove'?remaining:normalizeHistory([{value:keyword,timestamp:Date.now()},...remaining]);
+      const version=++historyVersion;
+      historyLoading=null;
+      if(typeof chrome==='undefined'||!chrome.runtime?.sendMessage){
+        try{localStorage.setItem(HISTORY_KEY,JSON.stringify(historyCache));}catch{}
+        return;
+      }
+      historyPending=true;
+      const finish=reply=>{
+        const error=chrome.runtime.lastError;
+        if(version!==historyVersion)return;
+        historyPending=false;
+        if(!error&&reply?.ok&&Array.isArray(reply.value)){
+          historyCache=normalizeHistory(reply.value);
+          try{localStorage.removeItem(HISTORY_KEY);}catch{}
+          if(defaultPanelStillRequested())renderDefaultPanel();
+          return;
+        }
+        historyCache=previous;
+        if(input.isConnected)callbacks.showToast?.(T('settings_save_failed','保存失败'));
+        loadHistory().then(()=>{if(defaultPanelStillRequested())renderDefaultPanel();});
+      };
+      try{chrome.runtime.sendMessage({source:'bilitube-control',type:'update-search-history',edit:{action,keyword},legacy},finish);}
+      catch{finish(null);}
     };
     const rememberSearch=(value)=>{
       const text=String(value||'').trim();if(!text)return;
-      persistHistory([{value:text,timestamp:Date.now()}].concat((historyCache||readLocalHistory()).filter(item=>item.value!==text)));
+      editHistory('add',text);
     };
     const hideSuggestions=()=>{wantsDefaultPanel=false;suggestionSeq+=1;clearTimeout(suggestionTimer);suggestionTimer=null;suggestionItems=[];optionNodes=[];suggestions.replaceChildren();suggestions.hidden=true;input.setAttribute('aria-expanded','false');input.removeAttribute('aria-activedescendant');activeIndex=-1;};
     const showSuggestions=()=>{suggestions.hidden=false;input.setAttribute('aria-expanded','true');};
+    const restoreSearchFocus=()=>{
+      movingSearchFocus=true;
+      input.focus({preventScroll:true});
+      movingSearchFocus=false;
+    };
     const registerOption=(node,value)=>{node.id=`${suggestions.id}-${optionNodes.length}`;node.setAttribute('role','option');node.setAttribute('aria-selected','false');node.tabIndex=-1;optionNodes.push(node);suggestionItems.push(value);return node;};
     const searchFor=(value)=>{
       const q=String(value||'').trim();
@@ -216,6 +249,16 @@
     const renderDefaultPanel=()=>{
       const history=(historyCache||[]).slice(0,20);
       const items=trendingData&&Array.isArray(trendingData.items)?trendingData.items:[];
+      const selected=suggestionItems[activeIndex];
+      const focusedControl=document.activeElement;
+      const focusInside=focusedControl&&suggestions.contains(focusedControl);
+      const focusKey=focusInside?focusedControl.dataset.btHistoryAction:'';
+      if(focusInside)restoreSearchFocus();
+      let nextControl;
+      const historyAction=(node,key)=>{
+        node.dataset.btHistoryAction=key;
+        if(key===focusKey)nextControl=node;
+      };
       suggestionItems=[];optionNodes=[];suggestions.replaceChildren();activeIndex=-1;
       input.removeAttribute('aria-activedescendant');
       if(!history.length&&!items.length){
@@ -226,8 +269,9 @@
         const head=e('div','bt-search-panel-head');
         head.append(e('span','bt-search-panel-title',T('search_history_title','搜索历史')));
         const clear=e('button','bt-search-panel-action',T('search_clear','清空'));clear.type='button';
+        historyAction(clear,'clear');
         clear.addEventListener('mousedown',ev=>ev.preventDefault());
-        clear.addEventListener('click',()=>{persistHistory([]);renderDefaultPanel();});
+        clear.addEventListener('click',()=>{editHistory('clear');renderDefaultPanel();});
         head.append(clear);section.append(head);
         const visible=historyExpanded?history:history.slice(0,5);
         const list=e('div','bt-search-history-list');
@@ -238,15 +282,17 @@
           option.addEventListener('mousedown',ev=>ev.preventDefault());
           option.addEventListener('click',()=>searchFor(entry.value));
           const remove=e('button','bt-search-history-remove');remove.type='button';remove.textContent='×';
+          historyAction(remove,`remove:${entry.value}`);
           remove.title=T('search_delete','删除');remove.setAttribute('aria-label',`${T('search_delete','删除')} ${entry.value}`);
           remove.addEventListener('mousedown',ev=>ev.preventDefault());
-          remove.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();persistHistory((historyCache||[]).filter(item=>item.value!==entry.value));renderDefaultPanel();});
+          remove.addEventListener('click',ev=>{ev.preventDefault();ev.stopPropagation();editHistory('remove',entry.value);renderDefaultPanel();});
           row.append(option,remove);list.append(row);
         }
         section.append(list);
         if(history.length>5){
           const fold=e('button','bt-search-history-fold',historyExpanded?T('search_fold','收起'):T('search_unfold','展开更多'));
           fold.type='button';
+          historyAction(fold,'expand');
           fold.addEventListener('mousedown',ev=>ev.preventDefault());
           fold.addEventListener('click',()=>{historyExpanded=!historyExpanded;renderDefaultPanel();});
           section.append(fold);
@@ -269,12 +315,16 @@
         }
         section.append(grid);suggestions.append(section);
       }
+      const selectedIndex=suggestionItems.indexOf(selected);
+      if(selectedIndex!==-1)setActive(selectedIndex);
       showSuggestions();
+      nextControl?.focus({preventScroll:true});
     };
     const ensureDefault=()=>{
       if(data.route==='home'||defaultRequested||!callbacks.requestSearchDefaultWord||!suggestionsEnabled())return;
       defaultRequested=true;
       callbacks.requestSearchDefaultWord().then(word=>{
+        if(word==null){defaultRequested=false;return;}
         if(!word||!input.isConnected)return;
         defaultWord=word;updatePlaceholder();
       }).catch(()=>{defaultRequested=false;});
@@ -284,8 +334,9 @@
       if(trendingRequested||!callbacks.requestSearchTrending||!suggestionsEnabled())return;
       trendingRequested=true;
       callbacks.requestSearchTrending().then(result=>{
+        if(!result){trendingRequested=false;return;}
         if(!input.isConnected)return;
-        if(result)trendingData=result;
+        trendingData=result;
         if(defaultPanelStillRequested())renderDefaultPanel();
       }).catch(()=>{trendingRequested=false;});
     };
@@ -293,26 +344,46 @@
       hideSuggestions();
       if(!suggestionsEnabled())return;
       wantsDefaultPanel=true;
-      if(!historyCache)loadHistory().then(()=>{if(defaultPanelStillRequested())renderDefaultPanel();}).catch(()=>{});
+      if(typeof chrome!=='undefined'&&chrome.storage?.local?.get&&!historyPending)historyCache=null;
+      loadHistory().then(()=>{if(defaultPanelStillRequested())renderDefaultPanel();});
       renderDefaultPanel();ensureTrending();
     };
     const scheduleSuggestions=()=>{hideSuggestions();const q=input.value.trim();if(composing||!q||!callbacks.requestSearchSuggestions||!suggestionsEnabled())return;const seq=suggestionSeq;suggestionTimer=setTimeout(async()=>{let items=[];try{items=await callbacks.requestSearchSuggestions(q);}catch{}if(seq!==suggestionSeq||input.value.trim()!==q||!input.isConnected)return;renderSuggestions(items);},180);};
     input.addEventListener('input',()=>{updateClear();if(composing){hideSuggestions();return;}if(!input.value.trim())showDefault();else scheduleSuggestions();});
     input.addEventListener('compositionstart',()=>{composing=true;hideSuggestions();});
     input.addEventListener('compositionend',()=>{composing=false;if(!input.value.trim())showDefault();else scheduleSuggestions();});
-    input.addEventListener('keydown',ev=>{if(composing||ev.isComposing||ev.keyCode===229)return;if(ev.key==='ArrowDown'){if(suggestions.hidden&&!input.value.trim())showDefault();if(!suggestions.hidden){ev.preventDefault();setActive(activeIndex+1);}}else if(ev.key==='ArrowUp'&&!suggestions.hidden){ev.preventDefault();setActive(activeIndex<0?optionNodes.length-1:activeIndex-1);}else if(ev.key==='Escape'){hideSuggestions();}else if(ev.key==='Enter'&&!suggestions.hidden&&activeIndex>=0){ev.preventDefault();searchFor(suggestionItems[activeIndex]);}});
-    input.addEventListener('focus',()=>{focused=true;if(!input.value.trim())showDefault();else scheduleSuggestions();});input.addEventListener('blur',()=>{focused=false;hideSuggestions();});
+    input.addEventListener('keydown',ev=>{if(composing||ev.isComposing||ev.keyCode===229)return;if(ev.key==='ArrowDown'){if(suggestions.hidden&&!input.value.trim())showDefault();if(!suggestions.hidden){ev.preventDefault();setActive(activeIndex+1);}}else if(ev.key==='ArrowUp'&&!suggestions.hidden){ev.preventDefault();setActive(activeIndex<0?optionNodes.length-1:activeIndex-1);}else if(ev.key==='Escape'){ev.preventDefault();hideSuggestions();}else if(ev.key==='Enter'&&!suggestions.hidden&&activeIndex>=0){ev.preventDefault();searchFor(suggestionItems[activeIndex]);}});
+    input.addEventListener('focus',()=>{focused=true;if(movingSearchFocus)return;ensureDefault();if(!input.value.trim())showDefault();else scheduleSuggestions();});
+    const leaveSearch=ev=>{
+      if(ev?.relatedTarget&&form.contains(ev.relatedTarget))return;
+      focused=false;hideSuggestions();
+    };
+    input.addEventListener('blur',leaveSearch);
+    form.addEventListener('focusout',ev=>{if(ev.target!==input)leaveSearch(ev);});
+    form.addEventListener('keydown',ev=>{
+      if(ev.target===input||ev.key!=='Escape'||suggestions.hidden)return;
+      ev.preventDefault();restoreSearchFocus();hideSuggestions();
+    });
     clear.addEventListener('click',()=>{
       input.value='';updateClear();
       if(document.activeElement===input)showDefault();else input.focus();
     });
     form.append(input,clear,btn,suggestions);form.addEventListener('submit',ev=>{const value=input.value.trim();if(composing||!value){ev.preventDefault();return;}rememberSearch(value);hideSuggestions();});
-    loadHistory().catch(()=>{});ensureDefault();
+    if(!data.compactChrome){loadHistory().catch(()=>{});ensureDefault();}
     const right=e('div','bt-topbar-right');
     const create=navLink('https://t.bilibili.com/','动态','dynamic',callbacks,'bt-create-button');create.querySelector('.bt-nav-label').textContent=T('dynamic','动态');create.title=T('dynamic','动态');create.setAttribute('aria-label',create.title);right.append(create);
     const notice=navLink('https://message.bilibili.com/','消息','bell',callbacks,'bt-icon-button bt-notification-button');notice.querySelector('.bt-nav-label').textContent=T('messages','消息');notice.title=T('messages','消息');notice.setAttribute('aria-label',notice.title);right.append(notice);
     const theme=e('button','bt-icon-button bt-theme-button');theme.type='button';theme.title=T('toggle_theme','切换主题');theme.setAttribute('aria-label',theme.title);theme.dataset.action='theme';theme.append(icon('theme'));theme.addEventListener('click',event=>callbacks.toggleTheme&&callbacks.toggleTheme(event.currentTarget));right.append(theme);
-    const glassMode=Boolean(data.settings&&data.settings.glassMode===true);const style=e('button','bt-icon-button bt-style-button');style.type='button';style.title=glassMode?T('style_original','切换到原版 YouTube Desktop 风格'):T('style_glass','切换到毛玻璃界面');style.setAttribute('aria-label',style.title);style.setAttribute('aria-pressed',String(glassMode));style.dataset.action='visual-style';style.append(icon('layers'));style.addEventListener('click',()=>callbacks.toggleVisualStyle&&callbacks.toggleVisualStyle());right.append(style);
+    const glassMode=Boolean(data.settings&&data.settings.glassMode===true);const style=e('button','bt-icon-button bt-style-button');style.type='button';style.title=glassMode?T('style_original','切换到标准界面'):T('style_glass','切换到毛玻璃界面');style.setAttribute('aria-label',style.title);style.setAttribute('aria-pressed',String(glassMode));style.dataset.action='visual-style';style.append(icon('layers'));style.addEventListener('click',()=>callbacks.toggleVisualStyle&&callbacks.toggleVisualStyle());right.append(style);
+    const escape=e('a','bt-icon-button bt-native-escape');
+    escape.title=T('native_page','打开 B站原页面');escape.setAttribute('aria-label',escape.title);escape.append(icon('external'));
+    const updateEscape=next=>{
+      const href=next.nativeEscape&&nativeHref(next.href);
+      if(href)escape.href=href;
+      escape.hidden=!href;
+    };
+    updateEscape(data);
+    if(data.nativeEscape)right.append(escape);
     const account=e('a','bt-account');account.href=data.user&&data.user.mid?`https://space.bilibili.com/${data.user.mid}`:'https://passport.bilibili.com/login';account.title=data.user&&data.user.name?data.user.name:T('login','登录');if(data.user&&data.user.face){const img=e('img','bt-account-avatar');img.src=sizedImage(data.user.face,96,96);img.alt=data.user.name||T('account','账号');img.decoding='async';account.append(img);}else {account.setAttribute('aria-label',account.title);account.append(icon('user'));}right.append(account);
     let renderedQuery=String(data.query||'');
     let accountSignature=JSON.stringify(data.user||null);
@@ -320,6 +391,7 @@
       if(nextCallbacks)callbacks=nextCallbacks;
       data=next;
       updateSearchTarget(next.route);
+      updateEscape(next);
       updatePlaceholder();
       const query=String(next.query||'');
       if(query!==renderedQuery){
@@ -331,7 +403,7 @@
         hideSuggestions();
       }else ensureDefault();
       const glass=Boolean(next.settings&&next.settings.glassMode===true);
-      style.title=glass?T('style_original','切换到原版 YouTube Desktop 风格'):T('style_glass','切换到毛玻璃界面');
+      style.title=glass?T('style_original','切换到标准界面'):T('style_glass','切换到毛玻璃界面');
       style.setAttribute('aria-label',style.title);style.setAttribute('aria-pressed',String(glass));
       const signature=JSON.stringify(next.user||null);
       if(signature!==accountSignature){
@@ -345,16 +417,21 @@
     });
     h.append(left,form,right);return h;
   }
-  function routeMatches(route,target){
+  function routeMatches(data,item){
+    const { route, section } = data;
+    if(item.section)return route==='section'&&section===item.section;
+    const target=item.route;
     if(!target)return false;
     const routes=Array.isArray(target)?target:[target];
-    return routes.some(key=>key==='search'?String(route||'').startsWith('search-'):key==='space'?String(route||'').startsWith('space-'):key===route);
+    return routes.some(key=>key==='space'
+      ? String(route||'').startsWith('space-')&&String(data.user?.mid||'')===data.mid
+      : key===route);
   }
   // The sidebar and its settings use the same entries and translation keys.
   const sidebarGroups=[
     {id:'primary',key:'sidebar_primary',label:'常用入口',items:[
       {key:'home',label:'首页',icon:'home',href:'https://www.bilibili.com/',route:'home'},
-      {key:'dynamic',label:'动态',icon:'dynamic',href:'https://t.bilibili.com/',route:'dynamic'},
+      {key:'dynamic',label:'动态',icon:'dynamic',href:'https://t.bilibili.com/',route:['dynamic','dynamic-detail']},
     ]},
     {id:'personal',key:'your_content',label:'你的内容',items:[
       {key:'history',label:'历史记录',icon:'history',href:'https://www.bilibili.com/history',route:'history'},
@@ -364,29 +441,35 @@
     ]},
     {id:'explore',key:'explore',label:'探索',items:[
       {key:'popular',label:'热门',icon:'hot',href:'https://www.bilibili.com/v/popular/all/',route:'popular'},
-      {key:'music',label:'音乐',icon:'music',href:'https://www.bilibili.com/v/music/'},
-      {key:'anime_tv',label:'番剧影视',icon:'anime',href:'https://www.bilibili.com/anime/'},
-      {key:'live',label:'直播',icon:'live',href:'https://live.bilibili.com/',route:'live'},
-      {key:'games',label:'游戏',icon:'game',href:'https://www.bilibili.com/v/game/'},
-      {key:'knowledge',label:'知识',icon:'knowledge',href:'https://www.bilibili.com/v/knowledge/'},
-      {key:'technology',label:'科技',icon:'tech',href:'https://www.bilibili.com/v/tech/'},
+      {key:'music',label:'音乐',icon:'music',href:'https://www.bilibili.com/v/music/',section:'music'},
+      {key:'anime_tv',label:'番剧影视',icon:'anime',href:'https://www.bilibili.com/anime/',route:['anime','bangumi-watch','media-detail']},
+      {key:'live',label:'直播',icon:'live',href:'https://live.bilibili.com/',route:['live','live-watch']},
+      {key:'games',label:'游戏',icon:'game',href:'https://www.bilibili.com/v/game/',section:'game'},
+      {key:'knowledge',label:'知识',icon:'knowledge',href:'https://www.bilibili.com/v/knowledge/',section:'knowledge'},
+      {key:'technology',label:'科技',icon:'tech',href:'https://www.bilibili.com/v/tech/',section:'tech'},
       {id:'directory',key:'all_channels',label:'全部分区与服务',icon:'layers',items:[
-        {key:'ranking',label:'排行榜',icon:'hot',href:'https://www.bilibili.com/v/popular/rank/all'},
-        {key:'guochuang',label:'国创',icon:'anime',href:'https://www.bilibili.com/guochuang/'},
-        {key:'movies',label:'电影',icon:'anime',href:'https://www.bilibili.com/movie/'},
-        {key:'tv_series',label:'电视剧',icon:'anime',href:'https://www.bilibili.com/tv/'},
-        {key:'variety',label:'综艺',icon:'anime',href:'https://www.bilibili.com/variety/'},
-        {key:'documentaries',label:'纪录片',icon:'knowledge',href:'https://www.bilibili.com/documentary/'},
-        {key:'dance',label:'舞蹈',icon:'anime',href:'https://www.bilibili.com/v/dance/'},
-        {key:'animation',label:'动画',icon:'anime',href:'https://www.bilibili.com/v/douga/'},
-        {key:'life',label:'生活',icon:'home',href:'https://www.bilibili.com/v/life/'},
-        {key:'food',label:'美食',icon:'home',href:'https://www.bilibili.com/v/food/'},
-        {key:'sports',label:'运动',icon:'game',href:'https://www.bilibili.com/v/sports/'},
-        {key:'animals',label:'动物圈',icon:'home',href:'https://www.bilibili.com/v/animal/'},
-        {key:'cars',label:'汽车',icon:'tech',href:'https://www.bilibili.com/v/car/'},
-        {key:'fashion',label:'时尚',icon:'user',href:'https://www.bilibili.com/v/fashion/'},
-        {key:'entertainment',label:'娱乐',icon:'anime',href:'https://www.bilibili.com/v/ent/'},
-        {key:'courses',label:'课堂',icon:'knowledge',href:'https://www.bilibili.com/cheese/'},
+        {key:'ranking',label:'排行榜',icon:'hot',href:'https://www.bilibili.com/v/popular/rank/all',route:'ranking'},
+        {key:'guochuang',label:'国创',icon:'anime',href:'https://www.bilibili.com/guochuang/',route:'guochuang'},
+        {key:'movies',label:'电影',icon:'anime',href:'https://www.bilibili.com/movie/',route:'movie'},
+        {key:'tv_series',label:'电视剧',icon:'anime',href:'https://www.bilibili.com/tv/',route:'tv'},
+        {key:'variety',label:'综艺',icon:'anime',href:'https://www.bilibili.com/variety/',route:'variety'},
+        {key:'documentaries',label:'纪录片',icon:'knowledge',href:'https://www.bilibili.com/documentary/',route:'documentary'},
+        {key:'dance',label:'舞蹈',icon:'anime',href:'https://www.bilibili.com/v/dance/',section:'dance'},
+        {key:'animation',label:'动画',icon:'anime',href:'https://www.bilibili.com/c/douga/',section:'douga'},
+        {key:'life',label:'生活',icon:'home',href:'https://www.bilibili.com/v/life/',section:'life'},
+        {key:'food',label:'美食',icon:'home',href:'https://www.bilibili.com/v/food/',section:'food'},
+        {key:'sports',label:'运动',icon:'game',href:'https://www.bilibili.com/v/sports/',section:'sports'},
+        {key:'animals',label:'动物圈',icon:'home',href:'https://www.bilibili.com/v/animal/',section:'animal'},
+        {key:'cars',label:'汽车',icon:'tech',href:'https://www.bilibili.com/v/car/',section:'car'},
+        {key:'fashion',label:'时尚',icon:'user',href:'https://www.bilibili.com/v/fashion/',section:'fashion'},
+        {key:'entertainment',label:'娱乐',icon:'anime',href:'https://www.bilibili.com/v/ent/',section:'ent'},
+        {key:'courses',label:'课堂',icon:'knowledge',href:'https://www.bilibili.com/cheese/',route:['courses','course-watch']},
+        {key:'columns',label:'专栏',icon:'knowledge',href:'https://www.bilibili.com/read/home',route:['article','articles']},
+        {key:'manga',label:'漫画',icon:'library',href:'https://manga.bilibili.com/',route:['manga','manga-detail','manga-reader']},
+        {key:'game_center',label:'游戏中心',icon:'game',href:'https://game.bilibili.com/',route:'games'},
+        {key:'ticketing',label:'演出与展览',icon:'premium',href:'https://show.bilibili.com/platform/home.html',route:'tickets'},
+        {key:'store',label:'会员购',icon:'premium',href:'https://mall.bilibili.com/',route:'store'},
+        {key:'live_center',label:'直播中心',icon:'live',href:'https://link.bilibili.com/p/center/index',route:'live-studio'},
         {key:'creator_center',label:'创作中心',icon:'plus',href:'https://member.bilibili.com/',route:'creator'},
         {key:'upload_content',label:'投稿',icon:'plus',href:'https://member.bilibili.com/platform/upload/video/frame'},
       ]},
@@ -435,10 +518,10 @@
   }
   const sidebarSignatures = new WeakMap();
   function sidebarSignature(data) {
-    return JSON.stringify([data.route,data.user?.mid,data.subscriptions,data.settings?.showSubscriptions,data.sidebarHiddenItems]);
+    return JSON.stringify([data.route,data.section,data.mid,data.user?.mid,data.subscriptions,data.settings?.showSubscriptions,data.sidebarHiddenItems]);
   }
   function createSidebar(data={},callbacks={},signature=sidebarSignature(data)) {
-    const aside=e('aside','bt-sidebar');aside.dataset.role='sidebar';
+    const aside=e('aside','bt-sidebar');aside.dataset.role='sidebar';aside.setAttribute('aria-label',T('navigation','导航'));
     sidebarSignatures.set(aside,signature);
     const scroller=e('div','bt-sidebar-scroll');
     const profile=data.user?.mid?`https://space.bilibili.com/${data.user.mid}`:'';
@@ -448,13 +531,14 @@
       const rows=[];
       for(const item of group.items){
         if(hidden.has(item.key))continue;
-        const label=T(item.key,item.label),active=routeMatches(data.route,item.route);
+        const label=T(item.key,item.label),active=routeMatches(data,item);
         if(item.items){
           const children=renderGroup(item);
           if(!children)continue;
           const details=e('details','bt-site-directory'),summary=e('summary','bt-nav-item');
           summary.dataset.btSidebarItem=item.key;
           summary.append(icon(item.icon),e('span','bt-nav-label',label));
+          details.open=Boolean(children.querySelector?.('[aria-current="page"]'));
           details.append(summary,children);
           rows.push(details);
           continue;
@@ -504,16 +588,17 @@
     return [...container.querySelectorAll('a[href],button:not(:disabled),summary')].filter(node=>node.getClientRects().length);
   }
   function createSidebarDrawer(data={},callbacks={}) {
-    const backdrop=e('div','bt-sidebar-drawer-backdrop');backdrop.dataset.role='sidebar-drawer';backdrop.setAttribute('aria-hidden','true');
+    const backdrop=e('div','bt-sidebar-drawer-backdrop');backdrop.dataset.role='sidebar-drawer';backdrop.setAttribute('aria-hidden','true');backdrop.tabIndex=-1;backdrop.inert=true;
     backdrop.setAttribute('role','dialog');backdrop.setAttribute('aria-modal','true');backdrop.setAttribute('aria-label',T('navigation','导航'));
     const drawer=e('div','bt-sidebar-drawer');const sidebar=createSidebar(data,callbacks);sidebar.classList.add('is-drawer');drawer.append(sidebar);backdrop.append(drawer);
     let previousFocus=null;
-    const close=()=>{if(!backdrop.classList.contains('is-open'))return;backdrop.classList.remove('is-open');backdrop.setAttribute('aria-hidden','true');if(previousFocus&&previousFocus.isConnected&&previousFocus.focus)previousFocus.focus({preventScroll:true});};
-    const toggle=()=>{if(backdrop.classList.contains('is-open')){close();return;}previousFocus=document.activeElement;backdrop.classList.add('is-open');backdrop.setAttribute('aria-hidden','false');sidebarTabStops(drawer)[0]?.focus({preventScroll:true});};
+    const close=()=>{if(!backdrop.classList.contains('is-open'))return;if(previousFocus?.isConnected)previousFocus.focus({preventScroll:true});backdrop.classList.remove('is-open');backdrop.setAttribute('aria-hidden','true');backdrop.inert=true;previousFocus=null;};
+    const toggle=()=>{if(backdrop.classList.contains('is-open')){close();return;}previousFocus=document.activeElement;backdrop.inert=false;backdrop.classList.add('is-open');backdrop.setAttribute('aria-hidden','false');(sidebarTabStops(drawer)[0]||backdrop).focus({preventScroll:true});};
     backdrop.addEventListener('keydown',event=>{
       if(event.key==='Escape'){event.preventDefault();close();}
       else if(event.key==='Tab'){
         const items=sidebarTabStops(drawer);
+        if(!items.length){event.preventDefault();return;}
         const first=items[0],last=items.at(-1);
         if(event.shiftKey&&document.activeElement===first){event.preventDefault();last.focus();}
         else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first.focus();}
@@ -578,7 +663,9 @@
       for(const selector of ['.bt-site-directory','.bt-sub-more']){
         const before=oldSide.querySelector(selector),after=next.querySelector(selector);
         if(!before||!after)continue;
-        after.open=before.open;
+        const previousPage=before.querySelector?.('[aria-current="page"]')?.dataset.btSidebarItem;
+        const selectedPage=after.querySelector?.('[aria-current="page"]')?.dataset.btSidebarItem;
+        after.open=before.open||Boolean(selectedPage&&selectedPage!==previousPage);
         if(before.firstElementChild===document.activeElement)restoreFocus=after.firstElementChild;
       }
       const scrollTop=oldSide.querySelector('.bt-sidebar-scroll')?.scrollTop||0;
@@ -655,7 +742,7 @@
     if(typeof callbacks.showWatchLaterQuick==='function'&&!callbacks.showWatchLaterQuick())return null;
     const active=typeof callbacks.isWatchLater==='function'&&callbacks.isWatchLater(item);
     const button=e('button',`bt-watchlater-quick${active?' is-active':''}`);button.type='button';button.dataset.bvid=String(item.bvid||'');button.dataset.aid=String(item.aid||'');button.title=active?T('remove_watch_later','从稍后再看移除'):T('add_watch_later','稍后再看');button.setAttribute('aria-label',button.title);button.setAttribute('aria-pressed',String(Boolean(active)));button.append(icon('watchLater'));
-    const stopPointer=(ev)=>{ev.stopPropagation();};const handleClick=async(ev)=>{ev.preventDefault();ev.stopPropagation();if(button.classList.contains('is-loading'))return;button.classList.add('is-loading');button.setAttribute('aria-busy','true');const next=await callbacks.toggleWatchLater(item,button);button.classList.remove('is-loading');button.removeAttribute('aria-busy');if(typeof next==='boolean'){button.classList.toggle('is-active',next);button.setAttribute('aria-pressed',String(next));button.title=next?T('remove_watch_later','从稍后再看移除'):T('add_watch_later','稍后再看');button.setAttribute('aria-label',button.title);}};button.addEventListener('pointerdown',stopPointer);button.addEventListener('click',handleClick);return button;
+    const stopPointer=(ev)=>{ev.stopPropagation();};const handleClick=async(ev)=>{ev.preventDefault();ev.stopPropagation();if(button.classList.contains('is-loading'))return;button.classList.add('is-loading');button.setAttribute('aria-busy','true');const current=button.closest('article')?.__btCardItem||item;const next=await callbacks.toggleWatchLater(current,button);button.classList.remove('is-loading');button.removeAttribute('aria-busy');if(typeof next==='boolean'){button.classList.toggle('is-active',next);button.setAttribute('aria-pressed',String(next));button.title=next?T('remove_watch_later','从稍后再看移除'):T('add_watch_later','稍后再看');button.setAttribute('aria-label',button.title);}};button.addEventListener('pointerdown',stopPointer);button.addEventListener('click',handleClick);return button;
   }
   function updateQuickControls(root,callbacks){
     for(const card of root.querySelectorAll('article')){
@@ -927,6 +1014,7 @@
     if(!old.length||next.length<old.length||old.some((item,index)=>item!==next[index]))return false;
     if(route==='dynamic')return appendDynamic(outlet,data,previous,callbacks);
     if(members&&(data.mid!==previous.mid||data.profile!==previous.profile))return false;
+    if(route==='space-fans'&&(limitedFans(data.connections)||limitedFans(previous.connections)))return false;
     if(route==='home'){
       if(data.category!==previous.category||data.homeColumns!==previous.homeColumns)return false;
       const shelves=data.shelves||[],oldShelves=previous.shelves||[];
@@ -1199,6 +1287,9 @@
     const view=e('a','bt-channel-member-action',T('view_channel','查看频道'));bindLink(view,item.href,callbacks);
     row.append(avatarLink,info,view);return row;
   }
+  function limitedFans(connections={}) {
+    return connections.hasMore===false&&Number(connections.total)>(connections.items?.length||0);
+  }
   function renderSpaceConnections(outlet,data,callbacks){
     const connections=data.connections||{},kind=data.route==='space-fans'?'fans':'following';
     const title=kind==='fans'?T('channel_fans_list','粉丝'):T('channel_following_list','关注');
@@ -1227,7 +1318,7 @@
       for(const item of items)members.append(createChannelMember(item,callbacks));
       list.append(members);
     }
-    if(kind==='fans'&&connections.hasMore===false&&Number(connections.total||0)>items.length){
+    if(kind==='fans'&&limitedFans(connections)){
       list.append(e('p','bt-channel-directory-limit',T('limited_fans_list',`目前显示 ${items.length} / ${connections.total} 位粉丝，其余列表由 B 站限制访问`,[items.length,connections.total])));
     }
     if(items.length||connections.loading){

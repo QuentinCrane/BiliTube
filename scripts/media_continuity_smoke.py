@@ -27,9 +27,9 @@ def main():
     content = next(item for item in manifest["content_scripts"] if "src/core/app.js" in item.get("js", []))
     sources = "\n;\n".join((ROOT / name).read_text(encoding="utf-8") for name in content["js"])
     css = "\n".join((ROOT / name).read_text(encoding="utf-8") for name in content["css"])
-    mock = MOCK.replace("motionMode:'reduced'", "motionMode:'full',theme:'light'").replace("duration:'2:00', mid:123", "pic:'https://fixture.invalid/thumb.svg',duration:'2:00', mid:123")
+    mock = MOCK.replace("motionMode:'reduced'", "motionMode:'full',theme:'light'").replace("duration:'2:00', mid:123", "pic:window.__newCover?'https://fixture.invalid/new-thumb.svg':'https://fixture.invalid/thumb.svg',duration:'2:00', mid:123")
     mock += r"""
-    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=new WeakMap();window.__revealRecords=[];window.__pauseReveal=false;window.__previewReads=[];
+    window.__settingsListener=null;window.__loadStarts=0;window.__imageLoads=new WeakMap();window.__revealRecords=[];window.__pauseReveal=false;window.__previewReads=[];window.__newCover=false;window.__delayHomePreview=false;
     chrome.storage.onChanged.addListener=listener=>{window.__settingsListener=listener};
     chrome.storage.local.set=values=>{
       const value=JSON.parse(JSON.stringify(values.bilitubeCoreSettings));window.__savedSettings=value;
@@ -41,7 +41,9 @@ def main():
       if(message.type==='space-profile'){window.__deliverProfile=()=>send(message,done);return;}
       if(message.type==='preview'){
         const bvid=message.params.bvid;window.__previewReads.push(bvid);
-        const data=bvid==='BVhoverFallback'
+        const data=window.__delayHomePreview&&bvid==='BVfixture1'
+          ? {url:'https://fixture.invalid/pending-preview.webm'}
+          : bvid==='BVhoverFallback'
           ? {url:'https://fixture.invalid/watch-preview.webm',backupUrl:'https://fixture.invalid/watch-preview-mirror.webm'}
           : {url:'https://fixture.invalid/preview.webm'};
         done({ok:true,data});return;
@@ -71,9 +73,13 @@ def main():
         context = browser.new_context(viewport={"width":1440,"height":900}, reduced_motion="no-preference")
         watch_media_reads = []
         pending_watch_media = []
+        pending_home_media = []
 
         def respond(route):
             if route.request.resource_type == "media":
+                if route.request.url.endswith('/pending-preview.webm'):
+                    pending_home_media.append(route)
+                    return
                 if route.request.url.endswith('/watch-preview.webm'):
                     watch_media_reads.append('primary')
                     # Leave the request pending until the first-frame timer releases this source.
@@ -165,10 +171,39 @@ def main():
         assert page.evaluate('window.__revealRecords.length') == count
         report["checks"].append("the extension's motion-off setting skips the snapshot even when the OS permits motion")
 
+        # A refreshed card may keep its video identity but get a new cover.
+        # The active preview must remain connected and continue playing.
+        page.evaluate("window.__newCover=true;window.__frames=window.__video.getVideoPlaybackQuality().totalVideoFrames;document.querySelector('.bt-refresh-button').click()")
+        page.wait_for_function("document.querySelector('.bt-video-card .bt-thumb-image')?.dataset.btFullSrc==='https://fixture.invalid/new-thumb.svg'")
+        page.wait_for_function("window.__video.getVideoPlaybackQuality().totalVideoFrames>window.__frames")
+        assert page.evaluate("window.__video===document.querySelector('.bt-preview-video')&&window.__video.isConnected&&!window.__video.paused&&window.__video.closest('.bt-thumb').classList.contains('bt-preview-active')&&window.__loadStarts===window.__initialLoads")
+        report["checks"].append("a changed cover preserves an already-playing preview without a media reload")
+
         page.evaluate("Object.defineProperty(document,'hidden',{configurable:true,value:true});document.dispatchEvent(new Event('visibilitychange'))")
         assert page.evaluate("window.__video.paused&&!window.__video.hasAttribute('src')&&!document.querySelector('.bt-preview-video')")
         page.evaluate("delete document.hidden;document.dispatchEvent(new Event('visibilitychange'))")
         report["checks"].append("hidden tabs release preview video and network source")
+
+        # The same cover replacement must also preserve a preview whose first
+        # video frame has not arrived yet, then release it on pointer exit.
+        page.evaluate("window.__deliverShelves();window.__delayHomePreview=true")
+        expect(page.locator('.bt-refresh-button')).to_be_enabled()
+        second_card=page.locator('.bt-home-grid .bt-video-card').nth(1)
+        second_card.hover()
+        waiting_layer=second_card.locator('.bt-preview-layer')
+        waiting_layer.wait_for(state='attached')
+        expect(waiting_layer).to_be_hidden()
+        page.wait_for_timeout(100)
+        assert len(pending_home_media)==1
+        page.evaluate("window.__waitingLayer=document.querySelectorAll('.bt-home-grid .bt-video-card')[1].querySelector('.bt-preview-layer');window.__newCover=false;document.querySelector('.bt-refresh-button').click()")
+        page.wait_for_function("document.querySelectorAll('.bt-home-grid .bt-video-card')[1].querySelector('.bt-thumb-image')?.dataset.btFullSrc==='https://fixture.invalid/thumb.svg'")
+        assert page.evaluate("window.__waitingLayer.isConnected&&window.__waitingLayer===document.querySelectorAll('.bt-home-grid .bt-video-card')[1].querySelector('.bt-preview-layer')")
+        pending_home_media.pop().fulfill(path=str(video),content_type='video/webm')
+        expect(waiting_layer).to_be_visible()
+        page.wait_for_function("window.__waitingLayer.querySelector('video').currentTime>0.1")
+        page.mouse.move(2,2)
+        page.wait_for_function("!window.__waitingLayer.isConnected")
+        report["checks"].append("a loading preview survives a cover change and is released on pointer exit")
 
         go('https://space.bilibili.com/123/upload')
         expect(page.locator('.bt-video-card')).to_have_count(42)

@@ -3,13 +3,14 @@
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BiliTubeApiClient = api;
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createApiClient(root) {
-  const snapshots=new Map(),waiting=new Set();
+  const snapshots=new Map(),refreshedAt=new Map(),waiting=new Set();
   const nativeTypes=new Set(['home','search','space-archives','space-relations','dynamic','watchlater']);
   const reads=new Set(['home','search','search-detail','space-archives','space-profile','space-relations','dynamic','watchlater','favorites','home-sections','home-category','account','subscriptions','preview','search-suggest','search-default','search-trending']);
   const bridgeWaiting=new Map();let bridgeSequence=0;
   const nativeGraceMs=250;
   const homeFirstPage=key('home');
   let homeWithoutEmbeddedFeed='';
+  let sessionChangedAt=0;
   function key(type,params={}){
     if(type==='search')return JSON.stringify([type,String(params.keyword||'').trim(),params.category||'all',Number(params.page||1),params.category==='video'?params.order||'totalrank':'',params.category==='video'?Number(params.duration||0):0]);
     if(type==='space-archives')return JSON.stringify([type,String(params.mid||''),Number(params.page||1)]);
@@ -19,6 +20,19 @@
   }
   function identity(href){
     try{return root.BiliTubePolicy.navigationIdentity(new URL(href));}catch{return href;}
+  }
+  const scopedKey=(id,href)=>JSON.stringify([id,href]);
+  function isCurrent(scope,startedAt){
+    const refresh=Math.max(sessionChangedAt,refreshedAt.get(scope)||0);
+    if(refresh&&startedAt<=refresh)return false;
+    return !(snapshots.get(scope)?.startedAt>startedAt);
+  }
+  function isNativeCurrent(type,params,href,startedAt){
+    return isCurrent(scopedKey(key(type,params),identity(href)),Number(startedAt)||0);
+  }
+  function invalidateNativeSession(){
+    sessionChangedAt=Date.now();
+    snapshots.clear();
   }
   function onMessage(event){
     if(event.source!==root||!event.data||event.data.source!=='bilitube-bridge-core')return;
@@ -40,7 +54,9 @@
     const snapshot=event.data.payload;
     if(!snapshot||!nativeTypes.has(snapshot.type)||!snapshot.payload||snapshot.payload.code!==0||!snapshot.payload.data)return;
     const id=key(snapshot.type,snapshot.params),href=identity(snapshot.href);
-    snapshots.delete(id);snapshots.set(id,{payload:snapshot.payload,href,at:Date.now()});
+    const scope=scopedKey(id,href),startedAt=Number(snapshot.startedAt)||0;
+    if(!isCurrent(scope,startedAt))return;
+    snapshots.delete(scope);snapshots.set(scope,{payload:snapshot.payload,startedAt,at:Date.now()});
     while(snapshots.size>8)snapshots.delete(snapshots.keys().next().value);
     for(const pending of waiting)if(pending.key===id&&pending.href===href)pending.finish(snapshot.payload);
   }
@@ -52,14 +68,21 @@
       const signal=reads.has(type)?options.signal:null;
       if(signal&&signal.aborted){resolve(null);return;}
       const preferNative=params.nativeFirst&&!params.forceFresh&&nativeTypes.has(type),pageContextRead=type==='space-relations'&&root.location&&root.location.hostname==='space.bilibili.com',id=key(type,params),href=root.location&&identity(root.location.href);
+      const scope=scopedKey(id,href);
       const nativeSearch=preferNative&&type==='search';
       const homeGraceUntil=preferNative&&id===homeFirstPage?Date.now()+nativeGraceMs:0;
-      if(params.forceFresh)snapshots.delete(id);
+      if(params.forceFresh&&nativeTypes.has(type)){
+        snapshots.delete(scope);
+        refreshedAt.delete(scope);refreshedAt.set(scope,Date.now());
+        while(refreshedAt.size>32)refreshedAt.delete(refreshedAt.keys().next().value);
+      }
       let settled=false,dispatched=false,backup=null,deadline=null,bridgeRequestId='',fallbackValue=null;
+      let onParserReady=null;
       let fallbackDone=false;
       const pending={key:id,href,send,finish(value){
         if(settled)return;settled=true;clearTimeout(backup);clearTimeout(deadline);waiting.delete(pending);
         if(bridgeRequestId)bridgeWaiting.delete(bridgeRequestId);
+        if(onParserReady)root.document.removeEventListener('readystatechange',onParserReady);
         if(signal)signal.removeEventListener('abort',abort);
         resolve(value);
       }};
@@ -72,6 +95,14 @@
           // The worker can fail before the page parser reaches the embedded results.
           if(nativeSearch&&value?.code!==0&&root.document?.readyState==='loading'){
             fallbackValue=value;
+            if(root.document.addEventListener) {
+              onParserReady=()=>{
+                onParserReady=null;
+                // The bridge publishes the embedded results in a separate message task.
+                backup=setTimeout(()=>pending.finish(fallbackValue),nativeGraceMs);
+              };
+              root.document.addEventListener('readystatechange',onParserReady,{once:true});
+            }
             return;
           }
           const remaining=homeGraceUntil-Date.now();
@@ -94,8 +125,8 @@
       deadline=setTimeout(()=>pending.finish(fallbackValue),reads.has(type)?5000:10000);
       if(pageContextRead){
         if(preferNative){
-          const known=snapshots.get(id);
-          if(known&&known.href===href&&Date.now()-known.at<10000){pending.finish(known.payload);return;}
+          const known=snapshots.get(scope);
+          if(known&&Date.now()-known.at<10000){pending.finish(known.payload);return;}
           waiting.add(pending);
         }
         bridgeRequestId=`btr-${Date.now()}-${++bridgeSequence}`;
@@ -111,8 +142,8 @@
         return;
       }
       if(preferNative){
-        const known=snapshots.get(id);
-        if(known&&known.href===href&&Date.now()-known.at<10000){pending.finish(known.payload);return;}
+        const known=snapshots.get(scope);
+        if(known&&Date.now()-known.at<10000){pending.finish(known.payload);return;}
         waiting.add(pending);
         // The homepage bridge has already ruled out a server-embedded feed.
         // Keep accepting native network responses while the fallback runs.
@@ -121,5 +152,5 @@
       }else send();
     });
   }
-  return { request };
+  return { request, isNativeCurrent, invalidateNativeSession };
 });

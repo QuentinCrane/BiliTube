@@ -26,20 +26,20 @@
       <a href="#search" data-i18n="search_section">搜索</a>
       <a href="#content" data-i18n="content">内容</a>
       <div class="settings-nav-divider"></div>
-      <p data-i18n="version_label">v0.13.0<br>YouTube Desktop visual layer</p>
+      <p data-i18n="version_label">v0.13.0</p>
     </aside>
 
     <main class="settings">
       <header class="page-head">
         <h1 data-i18n="settings">设置</h1>
-        <p data-i18n="settings_intro">调整 BiliTube 在 Bilibili 上的 YouTube Desktop 风格与行为。</p>
+        <p data-i18n="settings_intro">调整 BiliTube 的界面和浏览偏好。</p>
       </header>
 
       <section class="group" id="appearance">
         <div class="group-head"><h2 data-i18n="appearance">外观</h2><p data-i18n="appearance_desc">控制整站基础状态、界面材质与统一主题。</p></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="enabled">启用 BiliTube</strong><small data-i18n="enabled_desc">关闭后恢复原版 Bilibili 页面。</small></span><input id="enabled" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="glass_mode">毛玻璃界面</strong><small data-i18n="glass_mode_desc">在毛玻璃界面和原版 YouTube Desktop 风格之间切换，不会关闭 BiliTube 功能。</small></span><input id="glassMode" type="checkbox" aria-label="启用毛玻璃界面" data-i18n-attr="aria-label:glass_mode"></label>
+          <label class="row"><span><strong data-i18n="glass_mode">毛玻璃界面</strong><small data-i18n="glass_mode_desc">在标准界面和毛玻璃界面之间切换。</small></span><input id="glassMode" type="checkbox" aria-label="启用毛玻璃界面" data-i18n-attr="aria-label:glass_mode"></label>
           <label class="row"><span><strong data-i18n="theme">主题</strong><small data-i18n="theme_desc">顶栏、侧栏和 BiliTube 重绘页面同步切换。</small></span><select id="theme"><option value="system" data-i18n="theme_system">跟随系统</option><option value="light" data-i18n="theme_light">浅色</option><option value="dark" data-i18n="theme_dark">深色</option></select></label>
         </div>
       </section>
@@ -62,7 +62,7 @@
       </section>
 
       <section class="group" id="home">
-        <div class="group-head"><h2 data-i18n="home_section">首页</h2><p data-i18n="home_desc">决定 YouTube 风推荐流中穿插哪些 Bilibili 特色 Shelf。</p></div>
+        <div class="group-head"><h2 data-i18n="home_section">首页</h2><p data-i18n="home_desc">选择首页推荐流中显示的内容栏目。</p></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="home_followed">关注更新</strong><small data-i18n="home_followed_desc">显示“来自你的关注”横向 Shelf。</small></span><input id="homeFollowedShelf" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="home_live">正在直播</strong><small data-i18n="home_live_desc">显示直播推荐 Shelf。</small></span><input id="homeLiveShelf" type="checkbox"></label>
@@ -86,7 +86,7 @@
           <label class="row"><span><strong data-i18n="player_ambient">播放器黑边模糊填充</strong><small data-i18n="player_ambient_desc">用当前画面的模糊颜色填充播放区域的留白，保持原画比例。</small></span><input id="playerAmbient" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="hover_preview">Hover 视频预览</strong><small data-i18n="hover_preview_desc">鼠标悬浮缩略图时播放无声预览，并保留底部拖动进度条。</small></span><input id="hoverPreview" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="preview_delay">预览启动延迟</strong><small data-i18n="preview_delay_desc">避免鼠标快速扫过卡片时频繁请求视频。</small></span><select id="hoverPreviewDelay" aria-label="预览启动延迟" data-i18n-attr="aria-label:preview_delay"><option value="250">250 ms</option><option value="500">500 ms</option><option value="750">750 ms</option></select></label>
-          <label class="row"><span><strong data-i18n="watch_later_quick">稍后再看快捷按钮</strong><small data-i18n="watch_later_quick_desc">Hover 视频缩略图时，在右上角显示 YouTube 式时钟按钮。</small></span><input id="watchLaterQuick" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="watch_later_quick">稍后再看快捷按钮</strong><small data-i18n="watch_later_quick_desc">悬停在封面上时，显示稍后再看按钮。</small></span><input id="watchLaterQuick" type="checkbox"></label>
         </div>
       </section>
 
@@ -107,7 +107,7 @@
       </section>
 
       <section class="group" id="search">
-        <div class="group-head"><h2 data-i18n="search_section">搜索</h2><p data-i18n="search_desc">保留 Bilibili 官方搜索结构，再用 YouTube 风结果页展示。</p></div>
+        <div class="group-head"><h2 data-i18n="search_section">搜索</h2><p data-i18n="search_desc">管理输入关键词时显示的搜索建议。</p></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="search_suggestions">实时搜索建议</strong><small data-i18n="search_suggestions_desc">输入关键词约 180ms 后显示 Bilibili 官方联想词。</small></span><input id="searchSuggestions" type="checkbox"></label>
         </div>
@@ -123,7 +123,7 @@
 
       <section class="about-card" aria-label="播放页兼容说明" data-i18n-attr="aria-label:native_first_title">
         <strong data-i18n="native_first_title">Native-first 播放页</strong>
-        <p data-i18n="native_first_description">播放器、UP、关注、点赞 / 投币 / 收藏 / 分享、简介、评论和相关推荐始终留在 Bilibili 原来的 DOM 中。BiliTube 只做 YouTube Desktop 风格的外层排版与安全的视觉修饰。</p>
+        <p data-i18n="native_first_description">BiliTube 为 B 站提供统一导航、内容排版和播放界面。播放、互动和账号操作使用 B 站原生组件。</p>
       </section>
     </main>
   </div>

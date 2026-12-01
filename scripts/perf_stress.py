@@ -452,7 +452,10 @@ def main() -> None:
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.set_content('<!doctype html><html><body></body></html>')
         page.add_style_tag(path=str(source_root / 'src/styles/core.css'))
-        for module in ['data', 'ui', 'reconcile', 'shell', 'preview-model', 'preview', 'motion',
+        native_styles = source_root / 'src/styles/native.css'
+        if native_styles.is_file():
+            page.add_style_tag(path=str(native_styles))
+        for module in ['policy', 'data', 'ui', 'reconcile', 'shell', 'preview-model', 'preview', 'motion',
                        'extract', 'watch', 'native-adapter']:
             page.add_script_tag(path=str(source_root / f'src/core/{module}.js'))
         page.evaluate(SETUP)

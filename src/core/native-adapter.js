@@ -1,14 +1,19 @@
 (function init(root, factory) {
   const ui = root && root.BiliTubeUI || (typeof require === 'function' ? require('./ui.js') : null);
-  const api = factory(ui,root?.BiliTubeNativeOverlay);
+  const policy = root?.BiliTubePolicy || (typeof require === 'function' ? require('./policy.js') : null);
+  const api = factory(ui,root?.BiliTubeNativeOverlay,policy);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BiliTubeNativeAdapter = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createNativeAdapterModule(UI,Overlay) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createNativeAdapterModule(UI,Overlay,Policy) {
   const HISTORY_VIEW_KEY = 'bilitube_history_view_chosen';
   function createAdapter(doc = document) {
     let layer = null;
+    let guide = null;
+    let desktop = null;
     let drawer = null;
     let lightbox = null;
+    let route = '';
+    let profile = {};
     let currentData = {};
     let currentCallbacks = {};
     let historyViewHandler = null;
@@ -18,7 +23,31 @@
       layer.id = 'bilitube-native-layer';
       layer.dataset.btTheme = theme;
       layer.append(UI.createTopbar(currentData, currentCallbacks));
-      doc.body.append(layer);
+      if (profile.guide) {
+        guide = doc.createElement('div');
+        guide.className = 'bt-native-guide';
+        guide.append(UI.createSidebar(currentData, currentCallbacks));
+        layer.append(guide);
+        desktop = doc.defaultView?.matchMedia('(min-width: 1121px)');
+        desktop?.addEventListener('change', syncGuide);
+        syncGuide();
+      }
+      doc.body.prepend(layer);
+    }
+    function syncGuide() {
+      if (!guide) return;
+      if (desktop?.matches) drawer?.close();
+      const collapsed = currentData.settings?.sidebarCollapsed === true;
+      guide.querySelector('[data-role="sidebar"]')?.classList.toggle('is-collapsed', collapsed);
+      doc.documentElement.classList.toggle('bt-native-guide-collapsed', collapsed);
+    }
+    function profileData(data) {
+      if (!profile.compact) return { ...data, nativeEscape: true };
+      return {
+        href: data.href, route: data.route, nativeEscape: true, compactChrome: true,
+        sidebarHiddenItems: data.sidebarHiddenItems,
+        settings: { ...data.settings, showSubscriptions: false, searchSuggestions: false },
+      };
     }
     function trackHistoryViewChoice() {
       const html=doc.documentElement,version=++historyViewGeneration;
@@ -34,16 +63,28 @@
       });}catch{}
     }
     function mount(data = {}, callbacks = {}, theme = 'light', context = {}) {
+      const nextRoute = context.route || 'native';
+      if (layer?.isConnected && route === nextRoute) {
+        closeSidebar();
+        updateChrome(data, callbacks);
+        updateTheme(theme);
+        return;
+      }
       restore();
-      currentData = data;
+      route = nextRoute;
+      profile = Policy.nativeProfile(route);
+      currentData = profileData(data);
       currentCallbacks = callbacks;
       const html = doc.documentElement;
       html.classList.add('bt-native-adapted');
-      html.dataset.btNativeRoute = context.route || 'native';
-      html.dataset.btTheme = theme;
-      if(context.route==='history')trackHistoryViewChoice();
+      html.dataset.btNativeRoute = route;
+      html.dataset.btNativeLayout = profile.layout;
+      html.classList.toggle('bt-native-site-header', profile.keepHeader === true);
+      html.classList.toggle('bt-native-compact', profile.compact === true);
+      if (profile.guide) html.classList.add('bt-native-with-guide');
+      if(route==='history')trackHistoryViewChoice();
       createChrome(theme);
-      if(context.route==='dynamic-detail' && Overlay){
+      if ((profile.layout === 'detail' || profile.layout === 'watch') && Overlay) {
         lightbox=Overlay.createGuard(doc,{
           skip:node=>layer?.contains(node),
           onChange:active=>html.classList.toggle('bt-native-lightbox',active),
@@ -52,15 +93,23 @@
       }
     }
     function updateChrome(data = {}, callbacks = currentCallbacks) {
-      currentData = { ...currentData, ...data };
+      currentData = profileData({ ...currentData, ...data });
       currentCallbacks = callbacks || currentCallbacks;
       if (!layer) return;
       const old = layer.querySelector('[data-role="header"]');
       if (!old) layer.prepend(UI.createTopbar(currentData, currentCallbacks));
       UI.updateChrome(layer,currentData,currentCallbacks);
+      if (guide && drawer) UI.updateChrome(drawer.backdrop,currentData,currentCallbacks);
+      syncGuide();
     }
     function toggleSidebar() {
       if (!layer) return;
+      if (desktop?.matches && guide) {
+        const collapsed = !currentData.settings?.sidebarCollapsed;
+        currentData = { ...currentData, settings: { ...currentData.settings, sidebarCollapsed: collapsed } };
+        syncGuide();
+        return collapsed;
+      }
       if (!drawer) {
         drawer = UI.createSidebarDrawer(currentData, currentCallbacks);
         layer.append(drawer.backdrop);
@@ -70,7 +119,6 @@
     function closeSidebar() { if (drawer) drawer.close(); }
     function updateTheme(theme) {
       if (layer) layer.dataset.btTheme = theme;
-      doc.documentElement.dataset.btTheme = theme;
     }
     function restore() {
       lightbox?.stop();
@@ -78,11 +126,21 @@
       historyViewGeneration++;
       if(historyViewHandler)doc.removeEventListener('click',historyViewHandler);
       historyViewHandler=null;
+      desktop?.removeEventListener('change', syncGuide);
+      desktop = null;
+      guide = null;
+      closeSidebar();
       if (layer) layer.remove();
       layer = null;
       drawer = null;
-      doc.documentElement.classList.remove('bt-native-adapted','bt-history-view-chosen');
-      delete doc.documentElement.dataset.btNativeRoute;
+      route = '';
+      profile = {};
+      currentData = {};
+      currentCallbacks = {};
+      const html = doc.documentElement;
+      html.classList.remove('bt-native-adapted','bt-history-view-chosen','bt-native-with-guide','bt-native-guide-collapsed','bt-native-site-header','bt-native-compact');
+      delete html.dataset.btNativeRoute;
+      delete html.dataset.btNativeLayout;
     }
     return { mount, updateChrome, updateTheme, toggleSidebar, closeSidebar, restore };
   }

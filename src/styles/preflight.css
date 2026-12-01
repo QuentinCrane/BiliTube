@@ -1,7 +1,7 @@
-html.bilitube-core-preflight { background:#fff; }
-html.bilitube-core-preflight[data-bt-theme="dark"] { background:#0f0f0f; }
-@media (prefers-color-scheme: dark) { html.bilitube-core-preflight:not([data-bt-theme="light"]) { background:#0f0f0f; } }
-html.bilitube-core-preflight body > *:not(#bilitube-root) { visibility:hidden!important; }
+html.bilitube-core-preflight { background:#f7f9fb; }
+html.bilitube-core-preflight[data-bt-theme="dark"] { background:#10181e; }
+@media (prefers-color-scheme: dark) { html.bilitube-core-preflight:not([data-bt-theme="light"]) { background:#10181e; } }
+html.bilitube-core-preflight body:not(.risk-captcha-adapt) > *:not(#bilitube-root) { visibility:hidden!important; }
 html.bilitube-core-preflight body > #bilitube-root { visibility:visible!important; }
 
 /* Watch geometry shares declarations with the mounted layout in core.css.

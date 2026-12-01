@@ -18,16 +18,22 @@ test('manifest loads core modules in dependency order and main-world bridge', ()
   assert.ok(order.indexOf('src/page/preflight.js') < order.indexOf('src/core/app.js'));
 });
 
-test('content scripts are limited to hosts covered by the route policy', () => {
-  const {resolve} = require('../src/core/policy.js');
+test('the presentation layer covers Bilibili documents and the main-world bridge stays on feed hosts', () => {
+  const {resolve, usesBridge} = require('../src/core/policy.js');
   const manifest = JSON.parse(read('manifest.json'));
-  const supported = ['bilibili.com','www.bilibili.com','search.bilibili.com','space.bilibili.com',
-    't.bilibili.com','message.bilibili.com','live.bilibili.com','member.bilibili.com','account.bilibili.com'];
-  for (const script of manifest.content_scripts) {
-    assert.deepEqual(script.matches, supported.map(host => `*://${host}/*`));
+  const bridge = manifest.content_scripts.find(entry => entry.world === 'MAIN');
+  const presentation = manifest.content_scripts.find(entry => entry.js.includes('src/core/app.js'));
+  const feeds = ['bilibili.com','www.bilibili.com','search.bilibili.com','space.bilibili.com','t.bilibili.com'];
+  assert.deepEqual(bridge.matches, feeds.map(host => `*://${host}/*`));
+  assert.ok(feeds.every(usesBridge));
+  assert.deepEqual(presentation.matches, ['*://*.bilibili.com/*']);
+  assert.ok(!presentation.all_frames);
+  assert.ok(!usesBridge('passport.bilibili.com'));
+  assert.ok(!usesBridge('pay.bilibili.com'));
+  for (const pattern of presentation.exclude_matches) {
+    const host = pattern.split('/')[2];
+    assert.equal(resolve(new URL(`https://${host}/`)).strategy, 'passthrough');
   }
-  for (const host of supported) assert.notEqual(resolve(new URL(`https://${host}/`)).strategy, 'passthrough');
-  assert.equal(resolve(new URL('https://passport.bilibili.com/login')).strategy, 'passthrough');
 });
 
 test('app guarantees passthrough cleanup and theme-only updates', () => {

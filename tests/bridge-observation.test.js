@@ -17,9 +17,13 @@ function createHarness(href, loading = false) {
   class XMLHttpRequest {
     responseType = 'json';
     response = payload;
+    loadListeners = [];
     open() {}
-    addEventListener(type, listener) { this.onLoad = listener; }
-    send() { this.onLoad?.();this.onLoad = null; }
+    addEventListener(type, listener) { this.loadListeners.push(listener); }
+    send() {
+      if (this.holdResponse) return;
+      for (const listener of this.loadListeners.splice(0)) listener();
+    }
   }
   const events = new Map();
   const documentEvents = new Map();
@@ -49,6 +53,33 @@ function createHarness(href, loading = false) {
   };
 }
 
+test('the page-origin account fallback returns only the identity fields needed by the header', async () => {
+  const h=createHarness('https://www.bilibili.com/');
+  let requested;
+  h.context.fetch=async (url,options)=>{
+    requested={url,options};
+    return {ok:true,json:async()=>({code:0,data:{mid:42,uname:'Fixture',face:'https://example.test/avatar',isLogin:true,wbi_img:{img_url:'private-unneeded'},email:'not-for-header'}})};
+  };
+  vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'write-api',id:'account-1',request:{action:'account-read'}}})",h.context);
+  await new Promise(resolve=>setImmediate(resolve));
+  const result=h.messages.find(message=>message.type==='write-result'&&message.payload.id==='account-1').payload.result;
+  assert.equal(requested.url,'https://api.bilibili.com/x/web-interface/nav');
+  assert.equal(requested.options.credentials,'include');
+  assert.deepEqual(JSON.parse(JSON.stringify(result)),{code:0,data:{mid:42,uname:'Fixture',face:'https://example.test/avatar',isLogin:true}});
+});
+
+test('the page-origin account fallback distinguishes logout from a failed request', async () => {
+  const h=createHarness('https://www.bilibili.com/');
+  h.context.fetch=async()=>({ok:true,json:async()=>({code:-101,data:{isLogin:false}})});
+  vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'write-api',id:'logout',request:{action:'account-read'}}})",h.context);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.messages.find(message=>message.type==='write-result'&&message.payload.id==='logout').payload.result.code,-101);
+  h.context.fetch=async()=>({ok:false,status:503});
+  vm.runInContext("sendState({source:window,data:{source:'bilitube-content-core',type:'write-api',id:'failure',request:{action:'account-read'}}})",h.context);
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(h.messages.find(message=>message.type==='write-result'&&message.payload.id==='failure').payload.result,null);
+});
+
 test('unrelated fetch and XHR skip parsing and preserve the page fetch promise', () => {
   const h = createHarness('https://www.bilibili.com/video/BVfixture');
   const before = h.counts();
@@ -63,14 +94,18 @@ test('unrelated fetch and XHR skip parsing and preserve the page fetch promise',
 
 test('reusable responses are classified once and retain their request route', async () => {
   const h = createHarness('https://space.bilibili.com/123/upload');
+  let time=500;
+  h.context.Date={now:()=>time};
   const before = h.counts();
   const request = h.context.fetch({url:'https://api.bilibili.com/x/space/wbi/arc/search?mid=123'});
   h.location.pathname = '/456/upload';
+  time=900;
   await request;
   await new Promise(resolve => setImmediate(resolve));
   const result = h.messages.find(message => message.type === 'native-data').payload;
   assert.equal(result.href, 'https://space.bilibili.com/123/upload');
   assert.equal(result.params.mid, '123');
+  assert.equal(result.startedAt,500);
   assert.equal(h.messages.filter(message => message.type === 'space-archives').length, 1);
   assert.deepEqual(h.counts(), {parses:before.parses + 1, clones:1});
 
@@ -82,6 +117,41 @@ test('reusable responses are classified once and retain their request route', as
   assert.equal(h.messages.filter(message => message.type === 'native-data').length, 2);
   assert.equal(h.messages.at(-1).payload.params.mid, '456');
   assert.equal(h.counts().parses, before.parses + 2);
+});
+
+test('homepage pagination does not get replayed as first-page recommendations', async () => {
+  const h = createHarness('https://www.bilibili.com/');
+  const endpoint = 'https://api.bilibili.com/x/web-interface/wbi/index/top/feed/rcmd';
+  await h.context.fetch(`${endpoint}?fresh_idx=2`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.messages.some(message => message.type === 'native-data'), false);
+  await h.context.fetch(`${endpoint}?fresh_idx=1`);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(h.messages.find(message => message.type === 'native-data').payload.params.page, 1);
+});
+
+test('native data reuse excludes differently filtered dynamic feeds and incompatible relationship page sizes', () => {
+  const h = createHarness('https://space.bilibili.com/123/fans/follow');
+  const xhr = new h.context.XMLHttpRequest();
+  const send = url => { xhr.open('GET', `https://api.bilibili.com${url}`); xhr.send(); };
+  send('/x/polymer/web-dynamic/v1/feed/all?type=video');
+  send('/x/relation/followings?vmid=123&pn=1&ps=20');
+  assert.equal(h.messages.some(message => message.type === 'native-data'), false);
+  send('/x/polymer/web-dynamic/v1/feed/all?type=all');
+  send('/x/relation/followings?vmid=123&pn=1&ps=50');
+  assert.deepEqual(h.messages.filter(message => message.type === 'native-data').map(message => message.payload.type), ['dynamic', 'space-relations']);
+});
+
+test('an XHR opened again before loadend cannot publish its new response for the old request', () => {
+  const h = createHarness('https://search.bilibili.com/all?keyword=fixture');
+  const xhr = new h.context.XMLHttpRequest();
+  xhr.holdResponse = true;
+  xhr.open('GET', 'https://api.bilibili.com/x/web-interface/search/all/v2?keyword=fixture');
+  xhr.send();
+  xhr.open('GET', 'https://api.bilibili.com/x/web-interface/nav');
+  xhr.holdResponse = false;
+  xhr.send();
+  assert.equal(h.messages.some(message => message.type === 'native-data'), false);
 });
 
 test('one state replay posts an SSR search snapshot once', () => {

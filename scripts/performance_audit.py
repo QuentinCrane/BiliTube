@@ -62,7 +62,10 @@ def main():
         page.on('pageerror', lambda error: errors.append(str(error)))
         page.set_content('<!doctype html><html><body></body></html>')
         page.add_style_tag(path=str(source_root/'src/styles/core.css'))
-        for module in ['ui','reconcile','shell','preview-model','preview','theme','extract','watch','native-adapter']:
+        native_styles = source_root/'src/styles/native.css'
+        if native_styles.is_file():
+            page.add_style_tag(path=str(native_styles))
+        for module in ['policy','ui','reconcile','shell','preview-model','preview','theme','extract','watch','native-adapter']:
             page.add_script_tag(path=str(source_root/f'src/core/{module}.js'))
         motion_available=(source_root/'src/core/motion.js').is_file()
         if motion_available:
@@ -125,6 +128,33 @@ def main():
             assert all('error' not in value for value in report['listRefresh'].values()), report['listRefresh']
             assert report['listRefresh']['duplicates']['passed'], report['listRefresh']
             report['checks'].append('Search, favorites, channels, Watch Later and dynamic lists retain cards; duplicate keys and deletions reconcile correctly')
+        report['retainedMedia'] = page.evaluate(r"""() => {
+          let clicked=null;
+          handlers.toggleWatchLater=item=>{clicked=item;return Promise.resolve(true);};
+          shell.destroy();shell.ensure(payload,handlers);
+          const initial={...cards[0],aid:0,duration:'1:10'};
+          shell.render('home',{...payload,videos:[initial]});
+          const card=document.querySelector('.bt-video-card'),thumb=card.querySelector('.bt-thumb');
+          const image=thumb.querySelector('img'),layer=document.createElement('div');
+          layer.className='bt-preview-layer';thumb.append(layer);
+          const changed={...initial,aid:42,duration:'2:20',href:initial.href+'?p=2'};
+          shell.render('home',{...payload,videos:[changed]});
+          const button=card.querySelector('.bt-watchlater-quick');button?.click();
+          const result={cardRetained:card===document.querySelector('.bt-video-card'),
+            imageRetained:thumb.querySelector('img')===image,previewRetained:layer.isConnected,
+            duration:thumb.querySelector('.bt-duration')?.textContent,
+            href:card.querySelector('.bt-thumb-link')?.href,aid:button?.dataset.aid||null,clickedAid:clicked?.aid||null};
+          shell.render('home',{...payload,videos:[{...changed,duration:''}]});
+          result.durationRemoved=!thumb.querySelector('.bt-duration');
+          delete handlers.toggleWatchLater;
+          shell.destroy();shell.ensure(payload,handlers);shell.render('home',payload);return result;
+        }""")
+        if not args.measure_only:
+            retained=report['retainedMedia']
+            assert retained == {'cardRetained':True,'imageRetained':True,'previewRetained':True,
+                'duration':'2:20','href':'https://www.bilibili.com/video/BVperf0?p=2',
+                'aid':'42','clickedAid':42,'durationRemoved':True}, retained
+            report['checks'].append('Changed cover metadata and actions update without replacing an image or active preview')
         page.wait_for_timeout(500)
         report['theme'] = []
         session = context.new_cdp_session(page)
@@ -234,8 +264,8 @@ def main():
         assert not errors, errors
         report['adapter'] = page.evaluate(r"""async () => {
           const nativeHeader=document.createElement('div');nativeHeader.className='bili-header';nativeHeader.style.color='red';document.body.append(nativeHeader);
-          const adapter=BiliTubeNativeAdapter.createAdapter(document),data={route:'live',settings:{}};
-          adapter.mount(data,{},'light',{route:'live'});adapter.updateChrome(data);adapter.toggleSidebar();
+          const adapter=BiliTubeNativeAdapter.createAdapter(document),data={route:'history',settings:{}};
+          adapter.mount(data,{},'light',{route:data.route});adapter.updateChrome(data);adapter.toggleSidebar();
           const drawer=document.querySelector('#bilitube-native-layer .bt-sidebar-drawer-backdrop'),focused=document.activeElement;
           counts.created=0;for(let i=0;i<10;i++)adapter.updateChrome({...data});
           const created=counts.created,drawerRetained=drawer===document.querySelector('#bilitube-native-layer .bt-sidebar-drawer-backdrop'),focusRetained=focused===document.activeElement;
@@ -281,6 +311,7 @@ def main():
             assert report['adapter']==dict(created=0,drawerRetained=True,focusRetained=True,ownMutationQueries=0,lateHidden=True,restored=True), report['adapter']
             assert report['sidebar']==dict(initialReads=0,scrollReads=1,revealed=True), report['sidebar']
         report['checks'].append('Watch ignores player churn, discovers late regions and yields when the page rewrites restored classes')
+        report['checks'].append('Native history keeps drawer focus across chrome updates and restores native headers on exit')
         report['checks'].append('The sidebar measures its scroll thumb only on interaction, at most once per frame')
         # Measure the real shell with motion enabled, not only the no-motion
         # reconcile fixture above. A page append must keep existing media and

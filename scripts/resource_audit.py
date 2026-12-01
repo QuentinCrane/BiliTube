@@ -198,13 +198,14 @@ def main() -> None:
     parser.add_argument('--skip-network', action='store_true')
     args = parser.parse_args()
 
-    out_dir = Path(args.json).parent
+    report_path = Path(args.json).resolve()
+    out_dir = report_path.parent
     out_dir.mkdir(parents=True, exist_ok=True)
     report = {'measuredAt': time.strftime('%Y-%m-%d %H:%M'), 'runs': args.runs}
     report['images'] = {'skipped': 'requested'} if args.skip_network else image_report()
     report['preview'] = {'skipped': 'requested'} if args.skip_network else preview_report()
     report['layout'] = layout_report(args.browser, args.runs, out_dir)
-    Path(args.json).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+    report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
     print(json.dumps(report, indent=2, ensure_ascii=False))
 
 

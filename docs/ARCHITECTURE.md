@@ -29,6 +29,7 @@ manifest.json
 ├── page/preflight.js               document_start: reserve Watch geometry early
 ├── styles/preflight.css            early route/watch geometry
 ├── styles/core.css                 theme tokens and page/watch decoration
+├── styles/native.css               scoped responsive layouts for native pages
 ├── core/policy.js                  URL -> route + strategy
 ├── core/theme.js                   theme resolution
 ├── core/preview-model.js           preview seek math
@@ -70,8 +71,8 @@ A full outlet replacement releases preview bindings before removing the old DOM.
 | --- | --- | --- | --- |
 | `replace` | BiliTube route Shell plus Bilibili API payloads | Builds a full YouTube-like page, with native links | Home, Search, Dynamic, Watch Later, Favorites, Space |
 | `decorate` | Bilibili | Marks native Watch regions and adds outer geometry/CSS | Ordinary video page |
-| `adapt` | Bilibili | Adds shared Header/Drawer/Theme and scoped page styling | History, Live, Bangumi, Account, Creator |
-| `passthrough` | Bilibili | Removes BiliTube state and does not take over the page | Native escape and unsupported hosts |
+| `adapt` | Bilibili | Selects a browse, results, channel, history, catalog, watch, detail, workspace, transaction, immersive, or service layout | Popular, rankings, channels, Live, Bangumi, Account, Creator, commerce and sign-in |
+| `passthrough` | Bilibili | Restores the page and releases BiliTube state | Native escape, resource endpoints and hosts outside the site |
 
 The route policy is deliberately conservative. New routes should be added only after deciding which DOM owner is safe for the page's core interactions.
 
@@ -106,7 +107,7 @@ The content runtime treats normalized data as the UI contract. Renderers should 
     └── #bilitube-outlet    replace-route content outlet
 ```
 
-The Header is updated in place so an in-progress search draft is not lost merely because account or subscription data arrives. The Sidebar can be rebuilt when its subscription content changes, but its collapsed state is carried forward. Watch and Adapt pages use the same Header and an overlay drawer instead of inserting a second full page Shell.
+The Header updates in place to preserve search drafts across account and subscription updates. The Sidebar retains its collapse preference, disclosure state and keyboard focus. Browse, results and channel profiles dock a guide on wide windows. Watch and other native profiles open an overlay drawer. The presentation layer matches top-level Bilibili documents. The page-world bridge loads on the five main and feed origins.
 
 ## Motion ownership
 

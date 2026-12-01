@@ -36,6 +36,13 @@ function cached(key, ttl, loader) {
   });
   return value;
 }
+function documentCacheKey(documentId, key) {
+  return `document:${documentId}:${key}`;
+}
+function cachedForDocument(documentId, key, ttl, loader) {
+  // Bilibili may have changed accounts since another document made this read.
+  return documentId ? cached(documentCacheKey(documentId, key), ttl, loader) : loader();
+}
 function requestSignal() {
   return typeof AbortSignal !== 'undefined' && typeof AbortSignal.timeout === 'function' ? AbortSignal.timeout(3500) : undefined;
 }
@@ -90,8 +97,8 @@ function previewStreamUrls(stream) {
   return { url, backupUrl };
 }
 
-function loadDynamic(offset = '') {
-  return cached(`dynamic:${offset || 'first'}`, 10000, () => {
+function loadDynamic(offset, documentId) {
+  return cachedForDocument(documentId, `dynamic:${offset || 'first'}`, 10000, () => {
     const query = new URLSearchParams({ type:'all' });
     if (offset) query.set('offset', offset);
     return json(`https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?${query}`);
@@ -100,20 +107,23 @@ function loadDynamic(offset = '') {
 
 let wbiKeysCache = null;
 let wbiKeysPromise = null;
+function loadAccount(documentId) {
+  return cachedForDocument(documentId, 'account', 30000, () => json('https://api.bilibili.com/x/web-interface/nav'));
+}
 const HOME_REGION_RIDS = { knowledge:36, tech:188, game:4, music:3, film:181 };
 const SEARCH_TYPES = {video:'video',user:'bili_user',bangumi:'media_bangumi',media:'media_ft'};
 function searchCachePrefix(category,keyword) {
   const type=category==='all'?'all':SEARCH_TYPES[category]||'video';
   return `search:${type}:${encodeURIComponent(String(keyword||'').trim())}:`;
 }
-async function getWbiKeys() {
+async function getWbiKeys(documentId) {
   const now = Date.now();
   if (wbiKeysCache && now - wbiKeysCache.timestamp < 24 * 60 * 60 * 1000) return wbiKeysCache;
   if (wbiKeysPromise) return wbiKeysPromise;
   wbiKeysPromise = (async () => {
     try {
       // Account chrome and WBI signing need the same nav response at startup.
-      const nav = await cached('account', 30000, () => json('https://api.bilibili.com/x/web-interface/nav'));
+      const nav = await loadAccount(documentId);
       const keys = globalThis.BiliTubeWbi && globalThis.BiliTubeWbi.keysFromNav(nav);
       if (!keys) return null;
       wbiKeysCache = { ...keys, timestamp:Date.now() };
@@ -123,15 +133,15 @@ async function getWbiKeys() {
   })();
   return wbiKeysPromise;
 }
-async function wbiJson(path, params) {
-  const keys = await getWbiKeys();
+async function wbiJson(path, params, documentId) {
+  const keys = await getWbiKeys(documentId);
   if (!keys || !globalThis.BiliTubeWbi) return null;
   const signed = globalThis.BiliTubeWbi.sign(params, keys.imgKey, keys.subKey);
   return json(`https://api.bilibili.com${path}?${signed.query}`);
 }
-async function wbiFirst(path, params, fallbackUrls = []) {
+async function wbiFirst(path, params, fallbackUrls, documentId) {
   try {
-    const payload = await wbiJson(path, params);
+    const payload = await wbiJson(path, params, documentId);
     if (payload && payload.code === 0) return payload;
   } catch {}
   return first(fallbackUrls);
@@ -148,24 +158,48 @@ async function resolveVideoIdentity(params = {}) {
   }
   return { aid, bvid, view };
 }
-async function handle(type, params = {}) {
+function invalidateWatchLater() {
+  for (const key of cache.keys()) if (key.startsWith('watchlater:')) cache.delete(key);
+}
+let watchLaterUpdateSequence = 0;
+async function publishWatchLaterUpdate(clientId) {
+  invalidateWatchLater();
+  try {
+    await chrome.storage.local.set({bilitubeWatchLaterUpdated:{
+      clientId:typeof clientId==='string'?clientId:'',
+      revision:`${Date.now()}-${++watchLaterUpdateSequence}`,
+    }});
+  } catch {}
+}
+function invalidateSpaceProfile(mid) {
+  const suffix = `:space-profile:${mid}`;
+  for (const key of cache.keys()) if (key.startsWith('document:') && key.endsWith(suffix)) cache.delete(key);
+}
+
+async function handle(type, params = {}, sender = {}) {
+  const version = params.sessionVersion;
+  const documentId = sender.documentId && (Number.isSafeInteger(version) && version > 0
+    ? `${sender.documentId}.${version}` : sender.documentId);
+  const scopedKey = key => documentCacheKey(documentId, key);
+  // A fresh document may belong to a different signed-in session.
+  const watchLaterKey = type === 'watchlater' && documentId ? `watchlater:${documentId}` : '';
   // Drop later pages too, so pagination after a refresh uses the new feed.
   // The cache's entry check prevents older reads from refilling these entries.
   if (params.forceFresh === true) {
     if (type === 'home-sections' && (!Array.isArray(params.sections) || params.sections.includes('followed'))) {
-      cache.delete('dynamic:first');
+      cache.delete(scopedKey('dynamic:first'));
     }
     const prefixes = {
-      home:['home:'], 'home-category':[`home-category:${params.category || ''}`],
+      home:[scopedKey('home:')], 'home-category':[`home-category:${params.category || ''}`],
       'home-sections':(Array.isArray(params.sections)?params.sections:['live','popular','bangumi']).map(section=>`home-sections:${section}`),
-      search:[searchCachePrefix(params.category,params.keyword)], dynamic:['dynamic:'],
-      watchlater:['watchlater'],
-      'space-archives':[`space-archives:${digits(params.mid)}:`],
-      'space-relations':[`space-relations:${digits(params.mid)}:${params.kind === 'fans' ? 'fans' : 'following'}:`],
-      account:['account'], subscriptions:['subscriptions'],
+      search:[scopedKey(searchCachePrefix(params.category,params.keyword))], dynamic:[scopedKey('dynamic:')],
+      'space-archives':[scopedKey(`space-archives:${digits(params.mid)}:`)],
+      'space-relations':[scopedKey(`space-relations:${digits(params.mid)}:${params.kind === 'fans' ? 'fans' : 'following'}:`)],
+      account:[scopedKey('account')], subscriptions:[scopedKey('subscriptions')],
     }[type] || [];
-    if(type==='favorites')cache.delete(`favorite-folders:${digits(params.mid)}`);
-    if(type==='space-profile')cache.delete(`space-profile:${digits(params.mid)}`);
+    if(watchLaterKey)cache.delete(watchLaterKey);
+    if(type==='favorites')cache.delete(scopedKey(`favorite-folders:${digits(params.mid)}`));
+    if(type==='space-profile')cache.delete(scopedKey(`space-profile:${digits(params.mid)}`));
     for (const key of cache.keys()) if (prefixes.some(prefix => key.startsWith(prefix))) cache.delete(key);
   }
   if (type === 'home') {
@@ -176,9 +210,9 @@ async function handle(type, params = {}) {
       web_location:1430650, y_num:4, fresh_type:3, feed_version:'V8', homepage_ver:1,
       ps, fresh_idx:page, fresh_idx_1h:page, fetch_row:page, brush:0, device:'unknown', last_y_num:4,
     };
-    return cached(key, page === 1 ? 20000 : 8000, () => wbiFirst('/x/web-interface/wbi/index/top/feed/rcmd', recommendParams, [
+    return cachedForDocument(documentId, key, page === 1 ? 20000 : 8000, () => wbiFirst('/x/web-interface/wbi/index/top/feed/rcmd', recommendParams, [
       `https://api.bilibili.com/x/web-interface/index/top/feed/rcmd?fresh_type=3&version=1&ps=${ps}&fresh_idx=${page}&fresh_idx_1h=${page}`,
-    ]));
+    ], documentId));
   }
   if (type === 'home-category') {
     const category = String(params.category || '');
@@ -201,7 +235,7 @@ async function handle(type, params = {}) {
     // own endpoint, and enabling another shelf can reuse successful reads.
     const sections = Array.isArray(params.sections) ? params.sections : Object.keys(endpoints);
     const requested = [...new Set(sections.filter(key => Object.hasOwn(endpoints, key)))];
-    const values = await Promise.all(requested.map(key => key === 'followed' ? loadDynamic() : cached(`home-sections:${key}`, 30000, () => json(endpoints[key]))));
+    const values = await Promise.all(requested.map(key => key === 'followed' ? loadDynamic('', documentId) : cached(`home-sections:${key}`, 30000, () => json(endpoints[key]))));
     return Object.fromEntries(requested.map((key, index) => [key, values[index]]));
   }
   if (type === 'search-suggest') {
@@ -244,7 +278,7 @@ async function handle(type, params = {}) {
       if (searchType === 'video') legacy.set('duration', String(duration));
       return wbiFirst('/x/web-interface/wbi/search/type', searchParams, [
         `https://api.bilibili.com/x/web-interface/search/type?${legacy}`,
-      ]);
+      ], documentId);
     };
     if (category === 'all') {
       const allParams = {
@@ -253,28 +287,31 @@ async function handle(type, params = {}) {
         keyword, qv_id:'', ad_resource:5646, source_tag:3, web_roll_page:page, web_location:1430654,
       };
       const legacy = new URLSearchParams({ keyword, page:String(page), page_size:'42' });
-      return cached(`${cachePrefix}${page}`, 12000, () => wbiFirst('/x/web-interface/wbi/search/all/v2', allParams, [
+      return cachedForDocument(documentId, `${cachePrefix}${page}`, 12000, () => wbiFirst('/x/web-interface/wbi/search/all/v2', allParams, [
         `https://api.bilibili.com/x/web-interface/search/all/v2?${legacy}`,
-      ]));
+      ], documentId));
     }
     const searchType = SEARCH_TYPES[category] || 'video';
-    return cached(`${cachePrefix}${page}:${order}:${duration}`, 12000, () => runTypedSearch(searchType));
+    return cachedForDocument(documentId, `${cachePrefix}${page}:${order}:${duration}`, 12000, () => runTypedSearch(searchType));
   }
-  if (type === 'account') return cached('account', 30000, () => json('https://api.bilibili.com/x/web-interface/nav'));
-  if (type === 'subscriptions') return cached('subscriptions', 45000, () => json('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/nav'));
-  if (type === 'dynamic') return loadDynamic(String(params.offset || ''));
-  if (type === 'watchlater') return cached('watchlater', 15000, () => first([
-    'https://api.bilibili.com/x/v2/history/toview/web',
-    'https://api.bilibili.com/x/v2/history/toview',
-  ]));
+  if (type === 'account') return loadAccount(documentId);
+  if (type === 'subscriptions') return cachedForDocument(documentId, 'subscriptions', 45000, () => json('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/nav'));
+  if (type === 'dynamic') return loadDynamic(String(params.offset || ''), documentId);
+  if (type === 'watchlater') {
+    const load = () => first([
+      'https://api.bilibili.com/x/v2/history/toview/web',
+      'https://api.bilibili.com/x/v2/history/toview',
+    ]);
+    return watchLaterKey ? cached(watchLaterKey, 15000, load) : load();
+  }
   if (type === 'watchlater-invalidate') {
-    cache.delete('watchlater');
+    await publishWatchLaterUpdate(params.clientId);
     return { code:0 };
   }
   if (type === 'watchlater-toggle') {
     // A same-site fallback may complete the write even if this request fails.
     // Invalidate any read already in flight before attempting the mutation.
-    cache.delete('watchlater');
+    invalidateWatchLater();
     const csrf = String(params.csrf || '').trim();
     const identity = await resolveVideoIdentity(params);
     const aid = digits(identity && identity.aid);
@@ -283,19 +320,24 @@ async function handle(type, params = {}) {
     const add = params.add !== false;
     const endpoint = add ? 'https://api.bilibili.com/x/v2/history/toview/add' : 'https://api.bilibili.com/x/v2/history/toview/del';
     const result = await postForm(endpoint, { aid, csrf });
-    if (result && result.code === 0) cache.delete('watchlater');
+    if (result && result.code === 0) await publishWatchLaterUpdate(params.clientId);
     return { ...(result || { code:-1, message:t('request_failed','请求失败') }), aid:Number(aid), bvid };
   }
   if (type === 'space-profile') {
     const mid = digits(params.mid); if (!mid) return null;
-    return cached(`space-profile:${mid}`, 120000, () => json(`https://api.bilibili.com/x/web-interface/card?mid=${encodeURIComponent(mid)}&photo=true`));
+    return cachedForDocument(documentId, `space-profile:${mid}`, 120000, () => json(`https://api.bilibili.com/x/web-interface/card?mid=${encodeURIComponent(mid)}&photo=true`));
+  }
+  if (type === 'space-profile-invalidate') {
+    const mid = digits(params.mid);
+    if (mid) invalidateSpaceProfile(mid);
+    return {code:0};
   }
   if (type === 'space-follow') {
     const fid = digits(params.mid); const csrf = String(params.csrf || '').trim();
     if (!fid || !csrf) return { code:-101, message:t('login_required','请先登录 Bilibili') };
     const following = Boolean(params.following);
     const result = await postForm('https://api.bilibili.com/x/relation/modify', { fid, act:following ? 2 : 1, re_src:11, csrf });
-    if (result && result.code === 0) cache.delete(`space-profile:${fid}`);
+    if (result && result.code === 0) invalidateSpaceProfile(fid);
     return result;
   }
   if (type === 'space-archives') {
@@ -303,9 +345,9 @@ async function handle(type, params = {}) {
     const page = Math.max(1, Math.min(100, Number(params.page || 1) || 1));
     const archiveParams = { mid, pn:page, ps:30, tid:0, keyword:'', order:'pubdate' };
     const legacy = new URLSearchParams({ mid, pn:String(page), ps:'30', tid:'0', keyword:'', order:'pubdate', jsonp:'jsonp' });
-    return cached(`space-archives:${mid}:${page}`, 20000, () => wbiFirst('/x/space/wbi/arc/search', archiveParams, [
+    return cachedForDocument(documentId, `space-archives:${mid}:${page}`, 20000, () => wbiFirst('/x/space/wbi/arc/search', archiveParams, [
       `https://api.bilibili.com/x/space/arc/search?${legacy}`,
-    ]));
+    ], documentId));
   }
   if (type === 'space-relations') {
     const mid = digits(params.mid); if (!mid) return null;
@@ -313,7 +355,7 @@ async function handle(type, params = {}) {
     const page = Math.max(1, Math.min(200, Number(params.page || 1) || 1));
     const endpoint = kind === 'fans' ? 'fans' : 'followings';
     const q = new URLSearchParams({ vmid:mid, pn:String(page), ps:'50' });
-    return cached(`space-relations:${mid}:${kind}:${page}`, 12000, () => json(`https://api.bilibili.com/x/relation/${endpoint}?${q}`));
+    return cachedForDocument(documentId, `space-relations:${mid}:${kind}:${page}`, 12000, () => json(`https://api.bilibili.com/x/relation/${endpoint}?${q}`));
   }
   if (type === 'favorites') {
     const mid = digits(params.mid); if (!mid) return { mid:'', folders:null, resources:null, mediaId:'', page:1, hasMore:false };
@@ -321,15 +363,20 @@ async function handle(type, params = {}) {
     const keyword = String(params.keyword || '').trim();
     let mediaId = digits(params.mediaId);
     const loadResources = id => {
-      if(params.forceFresh)for(const key of cache.keys())if(key.startsWith(`favorite-resources:${id}:`))cache.delete(key);
+      if(params.forceFresh)for(const key of cache.keys())if(key.startsWith(scopedKey(`favorite-resources:${id}:`)))cache.delete(key);
       const query = new URLSearchParams({media_id:id,pn:String(page),ps:'30',keyword,order:'mtime',type:'0',tid:'0',platform:'web'});
-      return cached(`favorite-resources:${id}:${page}:${encodeURIComponent(keyword)}`, 15000, () => json(`https://api.bilibili.com/x/v3/fav/resource/list?${query}`));
+      return cachedForDocument(documentId, `favorite-resources:${id}:${page}:${encodeURIComponent(keyword)}`, 15000, () => json(`https://api.bilibili.com/x/v3/fav/resource/list?${query}`));
     };
-    const folderRequest = cached(`favorite-folders:${mid}`, 30000, () => json(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(mid)}`));
+    const folderRequest = cachedForDocument(documentId, `favorite-folders:${mid}`, 30000, () => json(`https://api.bilibili.com/x/v3/fav/folder/created/list-all?up_mid=${encodeURIComponent(mid)}`));
     // Deep links and pagination already know the folder ID.
     let [folders, resources] = await Promise.all([folderRequest, mediaId ? loadResources(mediaId) : null]);
     if (!mediaId && folders?.code === 0 && Array.isArray(folders.data?.list)) {
-      mediaId = digits(folders.data.list[0]?.id);
+      for (const folder of folders.data.list) {
+        const id = String(folder?.id || folder?.media_id || '').trim();
+        if (!/^[1-9]\d*$/.test(id)) continue;
+        mediaId = id;
+        break;
+      }
       if (mediaId) resources = await loadResources(mediaId);
     }
     const hasMore = Boolean(resources && resources.code === 0 && resources.data && resources.data.has_more);
@@ -356,10 +403,12 @@ async function handle(type, params = {}) {
     const dash = await cached(`preview-dash:${bvid}:${cid}`, 180000, () => json(`${playUrl}&qn=16&fnval=16&platform=pc`));
     const video = dash?.code === 0 ? dash.data?.dash?.video : null;
     if (Array.isArray(video)) {
-      const [avc] = video.filter(stream => Number(stream?.codecid) === 7)
+      const streams = video.filter(stream => Number(stream?.codecid) === 7)
         .sort((a, b) => (Number(a.bandwidth) || Infinity) - (Number(b.bandwidth) || Infinity));
-      const sources = previewStreamUrls(avc);
-      if (sources.url) return { bvid, ...sources };
+      for (const stream of streams) {
+        const sources = previewStreamUrls(stream);
+        if (sources.url) return { bvid, ...sources };
+      }
     }
     const play = await cached(`preview-play:${bvid}:${cid}`, 180000, () => json(`${playUrl}&qn=32&fnval=0&platform=html5&high_quality=1`));
     const item = play && play.code === 0 && play.data && Array.isArray(play.data.durl) ? play.data.durl[0] : null;
@@ -384,27 +433,64 @@ async function openOptions() {
   return false;
 }
 
-// Settings pages and content scripts share one storage object. Serialize
-// individual field changes here so simultaneous edits preserve other fields.
-let settingsWrite = Promise.resolve();
-chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
+// Options pages and content scripts may edit the same storage keys at once.
+let storageWrite = Promise.resolve();
+function updateLocalStorage(key, apply, sendResponse) {
+  const write = storageWrite.then(async () => {
+    const current = await chrome.storage.local.get(key);
+    const value = apply(current[key]);
+    await chrome.storage.local.set({ [key]:value });
+    return value;
+  });
+  storageWrite = write.catch(() => {});
+  write.then(value => sendResponse({ ok:true, value }), () => sendResponse({ ok:false }));
+  return true;
+}
+
+function editSearchHistory(current, edit, legacy) {
+  if (edit.action === 'clear') return [];
+  const rows = Array.isArray(current) ? current : Array.isArray(legacy) ? legacy : [];
+  const keyword = String(edit.keyword || '').trim();
+  const next = edit.action === 'add' && keyword ? [{ value:keyword, timestamp:Date.now() }] : [];
+  const seen = new Set([keyword]);
+  for (const row of rows) {
+    const value = String(typeof row === 'string' ? row : row?.value || row?.keyword || '').trim();
+    if (!value || seen.has(value)) continue;
+    seen.add(value);
+    next.push({ value, timestamp:Number(row?.timestamp) || 0 });
+    if (next.length >= 20) break;
+  }
+  return next;
+}
+
+chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message) return false;
   if (message.source === 'bilitube-control' && message.type === 'update-settings') {
     const patch = message.patch;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return false;
-    const write = settingsWrite.then(async () => {
-      const {bilitubeCoreSettings} = await chrome.storage.local.get('bilitubeCoreSettings');
-      await chrome.storage.local.set({bilitubeCoreSettings:{...bilitubeCoreSettings,...patch}});
-    });
-    settingsWrite = write.catch(() => {});
-    write.then(()=>sendResponse({ok:true}),()=>sendResponse({ok:false}));
-    return true;
+    return updateLocalStorage('bilitubeCoreSettings', current => ({ ...current, ...patch }), sendResponse);
+  }
+  if (message.source === 'bilitube-control' && message.type === 'update-sidebar') {
+    const patch = message.patch;
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return false;
+    return updateLocalStorage('bilitubeSidebarHiddenItems', current => {
+      const hidden = new Set(Array.isArray(current) ? current : []);
+      for (const [key, visible] of Object.entries(patch)) {
+        if (visible === true) hidden.delete(key);
+        else if (visible === false) hidden.add(key);
+      }
+      return [...hidden];
+    }, sendResponse);
+  }
+  if (message.source === 'bilitube-control' && message.type === 'update-search-history') {
+    if (!['add','remove','clear'].includes(message.edit?.action)) return false;
+    return updateLocalStorage('bilitube_search_history', current => editSearchHistory(current, message.edit, message.legacy), sendResponse);
   }
   if (message.source === 'bilitube-control' && message.type === 'open-options') {
     openOptions().then(ok => sendResponse({ ok })).catch(error => sendResponse({ ok:false, error:String(error && error.message || error) }));
     return true;
   }
   if (message.source !== 'bilitube-api') return false;
-  handle(message.type, message.params || {}).then(data => sendResponse({ ok:true, data })).catch(error => sendResponse({ ok:false, error:String(error && error.message || error) }));
+  handle(message.type, message.params || {}, sender).then(data => sendResponse({ ok:true, data })).catch(error => sendResponse({ ok:false, error:String(error && error.message || error) }));
   return true;
 });

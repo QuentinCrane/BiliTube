@@ -79,7 +79,9 @@ test('favorites maintains paging and end-of-list state', () => {
 
 test('native adapters reserve topbar space and keep page-specific business DOM functional', () => {
   const css = read('src/styles/core.css');
-  assert.match(css,/html\.bt-native-adapted body\{padding-top:var\(--bt-topbar-h\)/);
+  const native = read('src/styles/native.css');
+  assert.match(native,/html\.bt-native-adapted body\s*\{\s*padding-block-start: var\(--bt-topbar-h\)/);
+  assert.match(native,/html\.bt-native-adapted\.bt-native-compact body[^\n]*padding-block-start: 0/);
   for (const route of ['message','search-native','bangumi-watch','live','creator','account']) assert.match(css,new RegExp(`data-bt-native-route="${route}"`));
 });
 
@@ -110,5 +112,5 @@ test('full-site navigation delegates BiliTube settings to background and preserv
 test('native header visibility follows the adapted page class without a DOM observer', () => {
   const adapter = read('src/core/native-adapter.js');
   assert.doesNotMatch(adapter,/new MutationObserver/);
-  assert.match(read('src/styles/core.css'),/html\.bt-native-adapted :is\(\.bili-header,[^{]+\{display:none!important\}/);
+  assert.match(read('src/styles/core.css'),/html\.bt-native-adapted:not\(\.bt-native-site-header\) :is\(\.bili-header,[^{]+\{display:none!important\}/);
 });

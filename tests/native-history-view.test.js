@@ -5,17 +5,17 @@ const vm = require('node:vm');
 
 function harness() {
   const classes=new Set(),listeners=new Map(),reads=[],writes=[];
-  const html={dataset:{},classList:{add:(...names)=>names.forEach(name=>classes.add(name)),remove:(...names)=>names.forEach(name=>classes.delete(name))}};
+  const html={dataset:{},classList:{add:(...names)=>names.forEach(name=>classes.add(name)),remove:(...names)=>names.forEach(name=>classes.delete(name)),toggle:(name,value)=>value?classes.add(name):classes.delete(name)}};
   const doc={
     documentElement:html,
-    body:{append(){}},
+    body:{prepend(){}},
     createElement:()=>({dataset:{},append(){},remove(){}}),
     querySelectorAll:()=>[],
     addEventListener:(type,fn)=>listeners.set(type,fn),
     removeEventListener:(type,fn)=>{if(listeners.get(type)===fn)listeners.delete(type);},
   };
   const ui={createTopbar:()=>({}),createSidebarDrawer:()=>({backdrop:{},toggle(){},close(){}})};
-  const context=vm.createContext({document:doc,BiliTubeUI:ui,MutationObserver:class{observe(){} disconnect(){}},chrome:{storage:{local:{get:(_key,callback)=>reads.push(callback),set:value=>writes.push(value)}}}});
+  const context=vm.createContext({document:doc,BiliTubeUI:ui,BiliTubePolicy:require('../src/core/policy.js'),MutationObserver:class{observe(){} disconnect(){}},chrome:{storage:{local:{get:(_key,callback)=>reads.push(callback),set:value=>writes.push(value)}}}});
   vm.runInContext(fs.readFileSync(require.resolve('../src/core/native-adapter.js'),'utf8'),context);
   return {adapter:context.BiliTubeNativeAdapter.createAdapter(doc),classes,listeners,reads,writes};
 }

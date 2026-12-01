@@ -15,6 +15,9 @@
   const Shell = window.BiliTubeShell;
   const Watch = window.BiliTubeWatch;
   if (!Policy || !Theme || !Data || !ApiClient || !NativeVisibility || !NativeAdapter || !Extract || !Preview || !Motion || !Shell || !Watch) return;
+  if (document.contentType && document.contentType !== 'text/html' && document.contentType !== 'application/xhtml+xml') return;
+  if (Policy.resolve(location).route === 'resource') return;
+  const hasBridge = Policy.usesBridge(location.hostname);
   const T = (key, fallback, substitutions) => {
     const i18n = window.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
@@ -23,6 +26,8 @@
   const CLIENT = 'bilitube-content-core';
   const BRIDGE = 'bilitube-bridge-core';
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
+  const WATCH_LATER_UPDATED_KEY = 'bilitubeWatchLaterUpdated';
+  const watchLaterClientId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
   const defaults = { enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true, playerAmbient:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false };
   const homeSectionSettings = {followed:'homeFollowedShelf',live:'homeLiveShelf',bangumi:'homeBangumiShelf',popular:'homePopularShelf'};
   let settings = { ...defaults };
@@ -47,6 +52,10 @@
   let watchLaterVideos = [], watchLaterLoading = false, watchLaterError = '';
   let watchLaterBvids = new Set(), watchLaterAids = new Set(), watchLaterStateLoaded = false, watchLaterStatePromise = null;
   let watchLaterReadSeq = 0;
+  let watchLaterFeedRead = null;
+  let watchLaterSession = null, sessionVersion = 0;
+  let sessionReloadPending = false;
+  let watchLaterNeedsFresh = false;
   let infiniteObserver = null;
   let favoriteFolders = [];
   let favoriteVideos = [];
@@ -63,13 +72,17 @@
   const bridgeWritePending = new Map();
   let rerenderTimer = null;
   let rerenderAppend = false;
+  const domRefreshTimers = new Set();
   const pendingSettingWrites = new Map();
   const itemWrites = new Map();
   let feedRevision = 0, refreshStatus = '', hiddenAt = 0;
   const refreshPending = new Set(), failedRequests = new Map();
   const feedTypes = new Set(['home','home-category','home-sections','search','dynamic','watchlater','favorites','space-profile','space-archives','space-relations']);
+  const sessionReads = new Set(['account','subscriptions',...Array.from(feedTypes).filter(type=>type!=='home-category')]);
   let primedRead = null, bootStarted = false;
   let documentReady = Boolean(document.body), settingsReady = false;
+  let applyStorageChange = null;
+  const startupChanges = new Map();
 
   const themeReveal=Theme.createRevealController(document);
   // The motion layer only decorates already-rendered DOM; preview state is read
@@ -95,7 +108,7 @@
   });
   const mediaQuery = matchMedia('(prefers-color-scheme: dark)');
 
-  function post(type, payload = {}) { window.postMessage({ source:CLIENT, type, ...payload }, '*'); }
+  function post(type, payload = {}) { if (hasBridge) window.postMessage({ source:CLIENT, type, ...payload }, '*'); }
   function bridgeWrite(request, timeout=5000) {
     return new Promise((resolve) => {
       const id=`btw-${Date.now()}-${++bridgeWriteSeq}`;
@@ -115,12 +128,14 @@
     };
   }
   function currentQuery() {
+    if (location.hostname !== 'search.bilibili.com') return '';
     const params = new URLSearchParams(location.search);
     return params.get('keyword') || params.get('search_query') || '';
   }
   function chromeData() {
     const sidebarSubscriptions = currentContext && currentContext.route === 'dynamic' && dynamicSubscriptions.length ? dynamicSubscriptions : subscriptions;
-    return { href:location.href, renderKey:Policy.navigationIdentity(location), user:normalizeUser(bridgeState.user), subscriptions:sidebarSubscriptions, query:currentQuery(), route:currentContext&&currentContext.route||'', settings, sidebarHiddenItems };
+    const compact=currentContext?.strategy==='adapt'&&Policy.nativeProfile(currentContext.route).compact;
+    return { href:location.href, renderKey:Policy.navigationIdentity(location), user:compact?null:normalizeUser(bridgeState.user), subscriptions:sidebarSubscriptions, query:currentQuery(), route:currentContext?.route||'', mid:currentContext?.mid, section:currentContext?.section, nativeEscape:currentContext?.strategy==='decorate', settings, sidebarHiddenItems };
   }
   function updateSidebarChrome() {
     if(!currentContext||!settings.enabled)return;
@@ -153,6 +168,7 @@
       shell.updateTheme(theme);
       watch.updateTheme(theme);
       nativeAdapter.updateTheme(theme);
+      if(currentContext?.strategy==='adapt'&&Policy.nativeProfile(currentContext.route).compact)delete html.dataset.btTheme;
       syncVisualStyleButtons();
     };
     cancelStyleSwitch();
@@ -197,7 +213,10 @@
           if(!Object.keys(restored).length)return;
           settings={...settings,...restored};
           applyThemeOnly();
-          if(Object.hasOwn(restored,'sidebarCollapsed'))shell.setCollapsed(settings.sidebarCollapsed);
+          if(Object.hasOwn(restored,'sidebarCollapsed')) {
+            shell.setCollapsed(settings.sidebarCollapsed);
+            updateSidebarChrome();
+          }
         });
       } catch {}
     };
@@ -208,6 +227,7 @@
     } catch {finish(true);}
   }
   function showToast(text) {
+    if(!currentContext||!settings.enabled)return;
     const root=shell.getRoot();
     let node = document.getElementById('bilitube-core-toast');
     if(node&&root&&!root.contains(node)){node.remove();node=null;}
@@ -218,11 +238,11 @@
   }
   function syncVisualStyleButtons() {
     const glassMode=settings.glassMode===true;
-    const title=glassMode?T('style_original','切换到原版 YouTube Desktop 风格'):T('style_glass','切换到毛玻璃界面');
+    const title=glassMode?T('style_original','切换到标准界面'):T('style_glass','切换到毛玻璃界面');
     document.querySelectorAll('.bt-style-button').forEach(button=>{button.title=title;button.setAttribute('aria-label',title);button.setAttribute('aria-pressed',String(glassMode));});
   }
   function toggleTheme(origin) { const next=Theme.nextExplicit(effectiveTheme()); persist({theme:next}); applyThemeOnly({ animate:true, origin }); }
-  function toggleVisualStyle() { const next=settings.glassMode!==true; persist({glassMode:next}); applyThemeOnly({ animate:true, visualStyle:true }); syncVisualStyleButtons(); showToast(next?T('style_switched_glass','已切换到毛玻璃界面'):T('style_switched_original','已切换到原版 YouTube Desktop 风格')); }
+  function toggleVisualStyle() { const next=settings.glassMode!==true; persist({glassMode:next}); applyThemeOnly({ animate:true, visualStyle:true }); syncVisualStyleButtons(); showToast(next?T('style_switched_glass','已切换到毛玻璃界面'):T('style_switched_original','已切换到标准界面')); }
   function openSettings() {
     try {
       chrome.runtime.sendMessage({ source:'bilitube-control', type:'open-options' }, (response) => {
@@ -233,7 +253,11 @@
   function toggleSidebar() {
     if(currentContext?.strategy==='decorate' || currentContext?.strategy==='adapt'){
       if(currentContext.strategy==='decorate')watch.toggleSidebar();
-      else nativeAdapter.toggleSidebar();
+      else {
+        const collapsed=nativeAdapter.toggleSidebar();
+        if(typeof collapsed==='boolean')persist({sidebarCollapsed:collapsed});
+        if(Policy.nativeProfile(currentContext.route).compact)return;
+      }
       if(!apiSeq.has('subscriptions'))requestApi('subscriptions');
       return;
     }
@@ -249,15 +273,22 @@
     return itemWrites.get(key);
   }
   function followSpace(mid,following) {
-    return shareItemWrite(`follow:${mid}`,()=>writeFollowing(mid,following));
+    syncSession();
+    const csrf=watchLaterSession, version=sessionVersion;
+    return shareItemWrite(`follow:${version}:${mid}`,()=>writeFollowing(mid,following,csrf,version));
   }
-  async function writeFollowing(mid, following) {
+  async function writeFollowing(mid, following, csrf, version) {
     const id=String(mid||'').replace(/\D/g,'');
-    const csrf=csrfToken();
+    if(!isCurrentSession(csrf,version))return false;
     if(!id){showToast(T('user_info_missing','没有读取到 UP 主信息'));return false;}
     if(!csrf){showToast(T('login_required','请先登录 Bilibili'));return false;}
     let result=await ApiClient.request('space-follow',{mid:id,following:Boolean(following),csrf});
-    if(!result||[-101,-111,-403].includes(result.code))result=await bridgeWrite({action:'follow',mid:id,following:Boolean(following),csrf});
+    if(!isCurrentSession(csrf,version))return false;
+    if(!result||[-101,-111,-403].includes(result.code)){
+      result=await bridgeWrite({action:'follow',mid:id,following:Boolean(following),csrf});
+      if(!isCurrentSession(csrf,version))return false;
+      if(result?.code===0)ApiClient.request('space-profile-invalidate',{mid:id}).catch(()=>{});
+    }
     if(!result||result.code!==0){const fallback=result&&result.code===-400?T('invalid_write_request','无效的写入请求'):T('follow_error','关注操作失败');showToast(result&&result.message?String(result.message):fallback);return false;}
     const nextFollowing=!Boolean(following);
     const current=profiles.get(id);
@@ -273,12 +304,14 @@
     return Data.normalizeSearchSuggestions(payload);
   }
   async function requestSearchDefaultWord() {
-    if(settings.searchSuggestions===false)return '';
-    return Data.normalizeSearchDefaultWord(await ApiClient.request('search-default'));
+    if(settings.searchSuggestions===false)return null;
+    const payload=await ApiClient.request('search-default');
+    return payload?.code===0?Data.normalizeSearchDefaultWord(payload):null;
   }
   async function requestSearchTrending() {
-    if(settings.searchSuggestions===false)return {title:'',items:[]};
-    return Data.normalizeSearchTrending(await ApiClient.request('search-trending'));
+    if(settings.searchSuggestions===false)return null;
+    const payload=await ApiClient.request('search-trending');
+    return payload?.code===0?Data.normalizeSearchTrending(payload):null;
   }
   function ingestWatchLater(payload) {
     const videos=Data.normalizeWatchLater(payload);
@@ -286,6 +319,7 @@
     watchLaterBvids=new Set(videos.map(item=>String(item.bvid||'')).filter(Boolean));
     watchLaterAids=new Set(videos.map(item=>Number(item.aid||0)).filter(Boolean));
     watchLaterStateLoaded=Boolean(payload&&payload.code===0);
+    if(watchLaterStateLoaded)watchLaterNeedsFresh=false;
     return videos;
   }
   async function fallbackWatchLaterRead(payload) {
@@ -295,12 +329,22 @@
     return payload;
   }
   async function ensureWatchLaterState() {
+    syncSession();
     if (watchLaterStateLoaded) return true;
+    if (watchLaterFeedRead) {
+      const read=watchLaterFeedRead;
+      await read;
+      if(watchLaterFeedRead&&watchLaterFeedRead!==read)return ensureWatchLaterState();
+      return watchLaterStateLoaded;
+    }
     if (watchLaterStatePromise) return watchLaterStatePromise;
-    const seq=++watchLaterReadSeq,requestGeneration=generation;
-    const task=ApiClient.request('watchlater').then(async payload=>{
+    const seq=++watchLaterReadSeq;
+    const task=ApiClient.request('watchlater',sessionParams(watchLaterNeedsFresh?{forceFresh:true}:{})).then(async payload=>{
+      syncSession();
+      if(seq!==watchLaterReadSeq)return watchLaterStateLoaded;
       payload=await fallbackWatchLaterRead(payload);
-      if(seq===watchLaterReadSeq&&requestGeneration===generation&&payload&&payload.code===0)ingestWatchLater(payload);
+      syncSession();
+      if(seq===watchLaterReadSeq&&payload&&payload.code===0)ingestWatchLater(payload);
       return watchLaterStateLoaded;
     }).catch(()=>false).finally(()=>{if(watchLaterStatePromise===task)watchLaterStatePromise=null;});
     watchLaterStatePromise=task;return task;
@@ -326,28 +370,35 @@
     }
   }
   function toggleWatchLater(item) {
-    return shareItemWrite(`watchlater:${item?.bvid||item?.aid}`,()=>writeWatchLater(item));
+    syncSession();
+    const csrf=watchLaterSession, version=sessionVersion;
+    return shareItemWrite(`watchlater:${version}:${item?.bvid||item?.aid}`,()=>writeWatchLater(item,csrf,version));
   }
-  async function writeWatchLater(item) {
-    const csrf=requireWatchLogin(); if(!csrf)return null;
+  async function writeWatchLater(item,csrf,version) {
+    if(!isCurrentSession(csrf,version))return null;
+    if(!csrf){showToast(T('login_required','请先登录 Bilibili'));return null;}
     if(!await ensureWatchLaterState()){showToast(T('watchlater_load_error','稍后再看读取失败，可打开 B站原页面重试'));return null;}
+    if(!isCurrentSession(csrf,version))return null;
     const bvid=String(item&&item.bvid||''); const aid=Number(item&&item.aid||0); const current=isWatchLater(item); const next=!current;
-    let result=await ApiClient.request('watchlater-toggle',{bvid,aid,add:next,csrf});
+    let result=await ApiClient.request('watchlater-toggle',{bvid,aid,add:next,csrf,clientId:watchLaterClientId});
+    if(!isCurrentSession(csrf,version))return null;
     if(!result||[-101,-111,-403].includes(result.code)){
       result=await bridgeWrite({action:'watchlater-toggle',bvid,aid:Number(result&&result.aid||aid),add:next,csrf});
-      if(result&&result.code===0)ApiClient.request('watchlater-invalidate').catch(()=>{});
+      if(!isCurrentSession(csrf,version))return null;
+      if(result&&result.code===0)ApiClient.request('watchlater-invalidate',{clientId:watchLaterClientId}).catch(()=>{});
     }
     if(!result||result.code!==0){showToast(result&&result.message?String(result.message):T('watch_later_error','稍后再看操作失败'));return current;}
+    const onLibrary=currentContext?.route==='watchlater';
+    const refreshAfterWrite=watchLaterNeedsFresh||onLibrary&&(watchLaterLoading||next);
+    // Reads dispatched before this write may still contain the previous list.
+    if(refreshAfterWrite)invalidateWatchLaterState();
     const resolvedAid=Number(result.aid||aid||0); const resolvedBvid=String(result.bvid||bvid||'');
     if(next){if(resolvedBvid)watchLaterBvids.add(resolvedBvid);if(resolvedAid)watchLaterAids.add(resolvedAid);}
     else {if(resolvedBvid)watchLaterBvids.delete(resolvedBvid);if(resolvedAid)watchLaterAids.delete(resolvedAid);watchLaterVideos=watchLaterVideos.filter(video=>!((resolvedBvid&&String(video.bvid||'')===resolvedBvid)||(resolvedAid&&Number(video.aid||0)===resolvedAid)));}
     syncWatchLaterButtons(item,next);
     showToast(next?T('watch_later_success','已加入稍后再看'):T('watch_later_removed','已从稍后再看移除'));
-    if(currentContext?.route==='watchlater'){
-      // A refresh started before the write may still return the old list.
-      if(watchLaterLoading)requestApi('watchlater',{forceFresh:true});
-      rerenderCurrentReplace();
-    }
+    if(onLibrary)rerenderCurrentReplace();
+    if(refreshAfterWrite)refreshWatchLaterOnResume();
     return next;
   }
   function bindPreview(card,item,host,options) { if(settings.hoverPreview===false)return ()=>{}; return preview.bind(card,item,host,options); }
@@ -397,10 +448,16 @@
     }
   }
   function disconnectInfiniteObserver() { if (infiniteObserver) infiniteObserver.disconnect(); infiniteObserver = null; }
+  function clearDomRefresh() {
+    for (const timer of domRefreshTimers) clearTimeout(timer);
+    domRefreshTimers.clear();
+  }
   function syncCommentDecorations() {
-    const strategy = currentContext?.strategy;
+    const route = currentContext?.route;
     document.documentElement.toggleAttribute('data-bt-hide-comment-decorations',
-      Boolean(settings.enabled && settings.hideCommentDecorations === true && (strategy === 'decorate' || strategy === 'adapt')));
+      Boolean(settings.enabled && settings.hideCommentDecorations === true && hasBridge &&
+        (route === 'watch' || route === 'dynamic-detail' || route === 'article' ||
+         ['bangumi-watch','course-watch','playlist-watch'].includes(route))));
   }
   function restoreNativePage() {
     document.documentElement.removeAttribute('data-bt-hide-comment-decorations');
@@ -408,16 +465,77 @@
     document.documentElement.classList.remove('bt-show-watch-operator-cards');
     currentContext=null;mountedHref='';themeReveal.cancel();cancelStyleSwitch();motion.cancel();
     generation += 1;
+    if(toastTimer)clearTimeout(toastTimer);
+    toastTimer=null;
+    document.getElementById('bilitube-core-toast')?.remove();
     if (routeController) routeController.abort();
     routeController = null;
     if (rerenderTimer) { clearTimeout(rerenderTimer); rerenderTimer = null; }
-    disconnectInfiniteObserver();resetSearchDetails();
+    disconnectInfiniteObserver();clearDomRefresh();resetSearchDetails();
     preview.destroy(); watch.destroy(); nativeAdapter.restore(); guard.restore(); shell.destroy(); clearPreflight(); document.documentElement.classList.remove('bt-theme-switching','bt-theme-animating','bt-style-switching','bt-hide-ads','bt-glass-mode','bt-density-compact'); document.documentElement.removeAttribute('data-bt-theme'); document.documentElement.removeAttribute('data-bt-motion');
   }
   function csrfToken() {
     const match = String(document.cookie||'').match(/(?:^|;\s*)bili_jct=([^;]+)/);
     try { return match ? decodeURIComponent(match[1]) : ''; }
     catch { return ''; }
+  }
+  function invalidateWatchLaterState() {
+    watchLaterNeedsFresh=true;
+    watchLaterReadSeq+=1;
+    watchLaterStateLoaded=false;
+    watchLaterStatePromise=null;
+    watchLaterFeedRead=null;
+  }
+  function sessionParams(params) {
+    return sessionVersion ? {...params,sessionVersion} : params;
+  }
+  function syncSession() {
+    const token=csrfToken();
+    if(token===watchLaterSession)return false;
+    const initialized=watchLaterSession!==null;
+    watchLaterSession=token;
+    if(!initialized)return false;
+    sessionVersion+=1;
+    invalidateWatchLaterState();
+    watchLaterVideos=[];
+    watchLaterBvids.clear();
+    watchLaterAids.clear();
+    syncWatchLaterButtons();
+    bridgeState.user=Data.normalizeAccount({code:-101});
+    subscriptions=[];dynamicSubscriptions=[];dynamicItems=[];
+    homeVideos=[];homeShelves=homeShelves.filter(shelf=>shelf.key!=='following');
+    searchVideos=[];searchUsers=[];searchQueryKey='';
+    profiles.clear();archives.clear();spaceRelations.clear();
+    ApiClient.invalidateNativeSession?.();
+    discardPrimedRead();
+    sessionReloadPending=true;
+    queueMicrotask(()=>{
+      if(sessionReloadPending&&settings.enabled&&currentContext)mount('session-change');
+    });
+    return true;
+  }
+  function isCurrentSession(csrf,version) {
+    syncSession();
+    return watchLaterSession===csrf&&sessionVersion===version;
+  }
+  function refreshWatchLaterOnResume(revalidate=false) {
+    if(!currentContext||!settings.enabled)return;
+    syncSession();
+    if(sessionReloadPending||!['replace','decorate'].includes(currentContext.strategy))return;
+    // Native Bilibili pages can change Watch Later without sending our notification.
+    if(revalidate&&watchLaterStateLoaded)invalidateWatchLaterState();
+    if(!watchLaterNeedsFresh)return;
+    if(currentContext.route==='watchlater'){
+      if(watchLaterFeedRead)return;
+      setFeedLoading('watchlater');
+      rerenderCurrentReplace(false,true);
+      requestApi('watchlater',{forceFresh:true});
+    }else if(watchLaterSession && (currentContext.strategy==='decorate'||settings.watchLaterQuick!==false)){
+      const version=sessionVersion;
+      ensureWatchLaterState().then(loaded=>{
+        if(loaded&&version===sessionVersion&&settings.enabled)syncWatchLaterButtons();
+      });
+    }
   }
   function currentVideoData() {
     const video=bridgeState.video;
@@ -437,11 +555,6 @@
   function watchContext() {
     const base = Extract.extractWatch(document,currentVideoData());
     return { ...base, bvid:currentBvid(), aid:currentAid() };
-  }
-  function requireWatchLogin() {
-    const csrf = csrfToken();
-    if (!csrf) { showToast(T('login_required','请先登录 Bilibili')); return ''; }
-    return csrf;
   }
   const callbacks={ canDecorateAuthor:()=>bridgeState.hydrated||!document.querySelector('#app'), loadMore, retryFeed, refreshCurrent, searchFavorites, toggleTheme,toggleVisualStyle,toggleSidebar,openSettings,bindPreview,showToast,beforeRender:()=>{disconnectInfiniteObserver();preview.destroy();},afterReconcile:()=>preview.prune(),followSpace,requestSearchSuggestions,requestSearchDefaultWord,requestSearchTrending,toggleWatchLater,isWatchLater,loadWatchLaterState:()=>!watchLaterStateLoaded&&csrfToken()?ensureWatchLaterState():null,playerAmbient:()=>settings.playerAmbient!==false,showWatchLaterQuick:()=>settings.watchLaterQuick!==false,showCardAuthor:()=>settings.showCardAuthor!==false,showCardMeta:()=>settings.showCardMeta!==false,openHomeRecommendationsInNewTab:()=>settings.openHomeRecommendationsInNewTab!==false,openWatchRecommendationsInNewTab:()=>settings.openWatchRecommendationsInNewTab===true };
 
@@ -509,8 +622,7 @@
     requestApi(type,{...failed,forceFresh:true,nativeFirst:false});
   }
   function apiSucceeded(type,payload) {
-    if(type==='favorites')return Boolean(payload&&payload.folders&&payload.folders.code===0&&(
-      payload.resources&&payload.resources.code===0||!payload.mediaId&&Array.isArray(payload.folders.data&&payload.folders.data.list)&&!payload.folders.data.list.length));
+    if(type==='favorites')return payload?.mediaId?payload.resources?.code===0:payload?.folders?.code===0;
     if(type==='home-sections'){
       const category=homeCategory(),keys=category==='live'?['live']:category==='anime'?['bangumi']:['followed','live','bangumi','popular'];
       return keys.some(key=>payload&&payload[key]&&payload[key].code===0);
@@ -587,11 +699,12 @@
     const root = shell.getRoot();
     const target = root && root.querySelector('[data-bt-feed]');
     if (!target || target.dataset.btManual==='true' || target.dataset.btLoading==='true' || target.dataset.btHasMore==='false' || typeof IntersectionObserver !== 'function') return;
-    infiniteObserver = new IntersectionObserver((entries) => {
-      if (!entries.some(entry => entry.isIntersecting)) return;
+    const observer = new IntersectionObserver((entries) => {
+      if (infiniteObserver!==observer || !target.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       loadMore(target.dataset.btFeed);
     }, { root:null, rootMargin:'900px 0px', threshold:0.01 });
-    infiniteObserver.observe(target);
+    infiniteObserver=observer;
+    observer.observe(target);
   }
   function armInfiniteLoading() { queueMicrotask(setupInfiniteLoading); }
 
@@ -599,6 +712,7 @@
   // loading. The mount can consume the response without starting another read.
   function primeInitialRead(context) {
     if(!settings.enabled||context.strategy!=='replace')return;
+    syncSession();
     const href=Policy.navigationIdentity(location);
     let type='',params=null;
     if(context.route==='home'){
@@ -622,7 +736,7 @@
     }
     if(!type||type==='home-sections'&&settings[homeSectionSettings[params.sections[0]]]===false)return;
     const controller=new AbortController();
-    const promise=ApiClient.request(type,params,{signal:controller.signal}).catch(()=>null);
+    const promise=ApiClient.request(type,sessionParams(params),{signal:controller.signal}).catch(()=>null);
     const onPageHide=()=>discardPrimedRead();
     addEventListener('pagehide',onPageHide,{once:true});
     primedRead={href,signature:JSON.stringify([type,params]),controller,promise,
@@ -645,15 +759,31 @@
       const succeeded=apiSucceeded(type,payload);
       const needsLogin=type==='dynamic'&&payload?.code===-101;
       if((succeeded||needsLogin)&&Date.now()-read.started<10000)return payload;
-      return ApiClient.request(type,params,{signal});
+      return ApiClient.request(type,sessionParams(params),{signal});
     }).finally(()=>{if(signal)signal.removeEventListener('abort',abort);});
   }
 
-  async function requestApi(type, params={}) {
+  function requestApi(type,params={}) {
+    const task=fetchAndApplyApi(type,params);
+    if(type==='watchlater'){
+      watchLaterFeedRead=task;
+      const clear=()=>{if(watchLaterFeedRead===task)watchLaterFeedRead=null;};
+      task.then(clear,clear);
+    }
+    return task;
+  }
+
+  async function fetchAndApplyApi(type, params) {
     if(type==='subscriptions'&&settings.showSubscriptions===false)return;
+    const sessionRead=sessionReads.has(type);
+    if(sessionRead)syncSession();
+    const requestSessionVersion=sessionVersion;
+    const requestSessionToken=sessionRead?watchLaterSession:null;
     const requestGeneration = generation;
     const requestRevision = feedRevision;
+    if(type==='watchlater'&&watchLaterNeedsFresh)params={...params,forceFresh:true};
     const watchLaterSeq = type==='watchlater'?++watchLaterReadSeq:0;
+    const watchLaterToken = type==='watchlater'?watchLaterSession:null;
     const requestHref = Policy.navigationIdentity(location);
     const key = type === 'space-profile' ? `${type}:${params.mid || ''}`
       : type === 'space-archives' ? `${type}:${params.mid || ''}:${params.page || 1}`
@@ -665,14 +795,26 @@
       : type === 'favorites' ? `${type}:${params.mid || ''}:${params.mediaId || ''}:${params.page || 1}:${encodeURIComponent(params.keyword || '')}`
       : type;
     const seq=(apiSeq.get(key)||0)+1; apiSeq.set(key,seq);
-    let payload;
+    let payload, pageAccountTrusted=false;
     const signal=routeController&&routeController.signal;
     try {
-      payload=await (takePrimedRead(type,params,signal)||ApiClient.request(type,params,{signal}));
-      if(type==='watchlater'&&requestGeneration===generation&&(!signal||!signal.aborted))payload=await fallbackWatchLaterRead(payload);
+      payload=await (takePrimedRead(type,params,signal)||ApiClient.request(type,sessionRead?sessionParams(params):params,{signal}));
+      if(type==='watchlater'&&requestGeneration===generation&&(!signal||!signal.aborted)&&watchLaterToken===csrfToken())payload=await fallbackWatchLaterRead(payload);
+      if(type==='account'&&hasBridge&&requestSessionToken&&requestSessionToken===csrfToken()&&
+         requestGeneration===generation&&(!signal||!signal.aborted)&&!Data.normalizeAccount(payload)?.isLogin){
+        const sameSite=await bridgeWrite({action:'account-read'});
+        if(sameSite&&(sameSite.code===-101||sameSite.code===0&&typeof sameSite.data?.isLogin==='boolean'&&
+           (!sameSite.data.isLogin||sameSite.data.mid))){
+          payload=sameSite;pageAccountTrusted=true;
+        }
+      }
     } catch { payload=null; }
     const pageSpecific=type!=='account'&&type!=='subscriptions';
     if (requestGeneration!==generation || pageSpecific&&requestHref!==Policy.navigationIdentity(location) || apiSeq.get(key)!==seq || feedTypes.has(type)&&requestRevision!==feedRevision) return;
+    if(sessionRead){
+      syncSession();
+      if(requestSessionVersion!==sessionVersion)return;
+    }
     if(type==='watchlater'&&watchLaterSeq!==watchLaterReadSeq)return;
     if(feedTypes.has(type)){
       if(apiSucceeded(type,payload))failedRequests.delete(type);
@@ -683,7 +825,8 @@
 
     if (type==='account') {
       const account=Data.normalizeAccount(payload);
-      if(account) bridgeState.user=account;
+      // The worker may lack the same-site cookies still available to the page.
+      if(account&&(account.isLogin||pageAccountTrusted||!csrfToken())) bridgeState.user=account;
       if(account&&account.isLogin&&currentContext&&currentContext.strategy==='replace'&&currentContext.route!=='watchlater'&&settings.watchLaterQuick!==false&&!watchLaterStateLoaded){
         ensureWatchLaterState().then(loaded=>{
           if(!loaded||requestGeneration!==generation||requestHref!==Policy.navigationIdentity(location))return;
@@ -765,8 +908,10 @@
       const needsVideos=!searchError&&uploads?.length&&firstPageVideos.every(video=>uploads.some(upload=>upload.bvid===video.bvid));
       if(needsCreator||needsVideos){
         const fallbackCategory=needsCreator?'user':'video';
-        ApiClient.request('search',{keyword:params.keyword,category:fallbackCategory,page:1},{signal}).then(fallback=>{
+        ApiClient.request('search',sessionParams({keyword:params.keyword,category:fallbackCategory,page:1}),{signal}).then(fallback=>{
           if(requestGeneration!==generation||requestRevision!==feedRevision||requestHref!==Policy.navigationIdentity(location)||apiSeq.get(key)!==seq)return;
+          syncSession();
+          if(requestSessionVersion!==sessionVersion)return;
           if(needsCreator){
             const match=Data.normalizeSearchUsers(fallback,{includeUploads:true}).find(user=>searchName(user.name)===name);
             if(!match)return;
@@ -822,7 +967,8 @@
       }
     } else if (type==='favorites') {
       favoriteLoading=false;
-      if(payload&&payload.folders&&payload.folders.code===0){favoriteFolders=Data.normalizeFavoriteFolders(payload.folders);favoriteSelectedId=String(payload.mediaId||favoriteSelectedId||'');}
+      if(payload?.folders?.code===0)favoriteFolders=Data.normalizeFavoriteFolders(payload.folders);
+      if(payload?.mediaId||payload?.folders?.code===0)favoriteSelectedId=String(payload.mediaId||'');
       if(!apiSucceeded(type,payload)){favoriteError=T('favorites_load_error','收藏夹读取失败');}
       else { const list=Data.normalizeFavoriteResources(payload.resources); const merged=params.append?mergeUnique(favoriteVideos,list,item=>item.bvid||item.href):{items:list,added:list.length}; favoriteVideos=merged.items; favoritePage=Math.max(1,Number(payload.page||params.page||1)); favoriteHasMore=favoritePage<100&&Boolean(payload.hasMore)&&merged.added>0; favoriteError=''; }
     }
@@ -924,7 +1070,7 @@
     }
     if(context.route==='favorites') {
       if(requestData){favoriteSelectedId=new URLSearchParams(location.search).get('fid')||'';favoriteFolders=[];favoriteVideos=[];favoritePage=1;favoriteHasMore=true;favoriteError='';favoriteKeyword='';favoriteLoading=true;}
-      const selectedFolder=favoriteFolders.find(folder=>String(folder.id)===String(favoriteSelectedId))||favoriteFolders[0]||null;
+      const selectedFolder=favoriteFolders.find(folder=>String(folder.id)===String(favoriteSelectedId))||null;
       shell.render('favorites',{...base,mid:context.mid,folders:favoriteFolders,videos:favoriteVideos,selectedId:favoriteSelectedId,selectedFolder,searchKeyword:favoriteKeyword,loading:favoriteLoading,hasMore:favoriteHasMore,error:favoriteError}); armInfiniteLoading();
       if(requestData){favoriteLoading=true;favoritePage=1;favoriteHasMore=true;requestApi('favorites',{mid:context.mid,mediaId:favoriteSelectedId,keyword:favoriteKeyword,page:1,append:false});requestApi('subscriptions');} return;
     }
@@ -944,26 +1090,36 @@
   }
 
   function scheduleDomRefresh(context,delays) {
-    const myGeneration=generation;
-    for(const delay of delays)setTimeout(()=>{
-      if(myGeneration!==generation || routeController && routeController.signal.aborted)return;
-      const now=Policy.resolve(location); if(now.route!==context.route||now.strategy!=='replace')return;
-      if(context.route==='search-video'||context.route==='search-all') {
-        if(searchError&&!searchVideos.length){const videos=Extract.extractSearchCards(document); if(videos.length){shell.render(context.route,{...chromeData(),query:currentQuery(),category:searchCategoryForRoute(context.route),filters:searchFilters(),results:videos,users:searchUsers,videos,loading:searchLoading,hasMore:searchHasMore,error:searchError});observeSearchDetails();}}
-      } else if(context.route==='space-home'||context.route==='space-upload') {
-        if((archives.get(context.mid)||[]).length||!spaceError.get(context.mid))return;
-        const fallback=Extract.extractSearchCards(document);if(!fallback.length)return;
-        shell.render(context.route,{...chromeData(),mid:context.mid,profile:profiles.get(context.mid)||null,videos:fallback,loading:Boolean(spaceLoading.get(context.mid)),hasMore:spaceHasMore.get(context.mid)!==false,error:spaceError.get(context.mid)||''});
-      }
-    },delay);
+    const href=Policy.navigationIdentity(location),myGeneration=generation;
+    for(const delay of delays){
+      const timer=setTimeout(()=>{
+        domRefreshTimers.delete(timer);
+        if(myGeneration!==generation || href!==Policy.navigationIdentity(location))return;
+        if(context.route==='search-video'||context.route==='search-all') {
+          if(searchError&&!searchVideos.length){const videos=Extract.extractSearchCards(document); if(videos.length){shell.render(context.route,{...chromeData(),query:currentQuery(),category:searchCategoryForRoute(context.route),filters:searchFilters(),results:videos,users:searchUsers,videos,loading:searchLoading,hasMore:searchHasMore,error:searchError});observeSearchDetails();}}
+        } else if(context.route==='space-home'||context.route==='space-upload') {
+          if((archives.get(context.mid)||[]).length||!spaceError.get(context.mid))return;
+          const fallback=Extract.extractSearchCards(document);if(!fallback.length)return;
+          shell.render(context.route,{...chromeData(),mid:context.mid,profile:profiles.get(context.mid)||null,videos:fallback,loading:Boolean(spaceLoading.get(context.mid)),hasMore:spaceHasMore.get(context.mid)!==false,error:spaceError.get(context.mid)||''});
+        }
+      },delay);
+      domRefreshTimers.add(timer);
+    }
+  }
+  function isVerificationPage() {
+    return document.body?.classList?.contains('risk-captcha-adapt') === true;
   }
   function mount(reason='route') {
     if(!bootStarted||!document.body)return;
-    const nextContext=Policy.resolve(location);
+    const resolved=Policy.resolve(location);
+    const nextContext=resolved.strategy!=='passthrough'&&isVerificationPage()
+      ? {route:'verification',strategy:'adapt'} : resolved;
     if(primedRead&&(!settings.enabled||nextContext.strategy!=='replace'||primedRead.href!==Policy.navigationIdentity(location)))discardPrimedRead();
-    if(reason==='bridge-navigation'&&mountedHref===Policy.navigationIdentity(location)){
+    if(reason==='bridge-navigation'&&mountedHref===Policy.navigationIdentity(location)&&currentContext?.route===nextContext.route){
+      refreshWatchLaterOnResume();
       if(currentContext&&currentContext.strategy==='decorate'){currentContext=nextContext;watch.updateContext(watchContext());watch.updateChrome(chromeData());}
       else if(currentContext&&currentContext.strategy==='replace')shell.updateChrome(chromeData());
+      else if(currentContext&&currentContext.strategy==='adapt')nativeAdapter.updateChrome(chromeData(),callbacks);
       return;
     }
     // Bilibili swaps video routes inside its mounted Vue app. Keep the native
@@ -971,9 +1127,13 @@
     // tearing them down here can leave the next player outside our layout.
     if(reason==='bridge-navigation'&&currentContext&&currentContext.route==='watch'&&nextContext.route==='watch'){
       mountedHref=Policy.navigationIdentity(location);currentContext=nextContext;
+      refreshWatchLaterOnResume();
       watch.updateContext(watchContext());watch.updateChrome(chromeData());return;
     }
     mountedHref=Policy.navigationIdentity(location);
+    if(settings.enabled&&nextContext.strategy!=='passthrough')syncSession();
+    sessionReloadPending=false;
+    clearDomRefresh();
     if(rerenderTimer){clearTimeout(rerenderTimer);rerenderTimer=null;}
     generation+=1;resetSearchDetails(); apiSeq.clear(); refreshPending.clear();failedRequests.clear();refreshStatus=''; const myGeneration=generation;
     if(routeController)routeController.abort(); routeController=new AbortController();
@@ -990,13 +1150,15 @@
       const theme=effectiveTheme();
       if(currentContext.strategy==='adapt') {
         preview.destroy();watch.destroy();guard.restore();disconnectInfiniteObserver();shell.destroy();clearPreflight();
-        nativeAdapter.mount(chromeData(),callbacks,theme,currentContext);post('state-only');requestApi('account');return;
+        nativeAdapter.mount(chromeData(),callbacks,theme,currentContext);
+        if(!Policy.nativeProfile(currentContext.route).compact){post('state-only');requestApi('account');}
+        return;
       }
       nativeAdapter.restore();
       if(currentContext.strategy==='decorate') {
         preview.destroy();guard.restore();shell.destroy();disconnectInfiniteObserver();clearPreflight();
         watch.mount(watchContext(),callbacks,theme,chromeData());post('state-only');requestApi('account');
-        ensureWatchLaterState().then(()=>{if(myGeneration===generation&&currentContext&&currentContext.strategy==='decorate')watch.updateContext(watchContext());}).catch(()=>{});
+        if(watchLaterSession)ensureWatchLaterState().then(()=>{if(myGeneration===generation&&currentContext&&currentContext.strategy==='decorate')watch.updateContext(watchContext());}).catch(()=>{});
         return;
       }
       watch.destroy();
@@ -1032,12 +1194,12 @@
     if(type==='write-result'&&payload&&payload.id){const done=bridgeWritePending.get(String(payload.id));if(done)done(payload.result);return;}
     if(type==='navigation') {
       if(payload&&typeof payload.hydrated==='boolean')bridgeState.hydrated=payload.hydrated;
-      if(payload&&payload.user)bridgeState.user=payload.user;
+      if(!sessionVersion&&payload?.user)bridgeState.user=payload.user;
       if(payload&&payload.video)bridgeState.video=payload.video;
       queueMicrotask(()=>mount('bridge-navigation'));return;
     }
     if(type==='state') {
-      if(payload)bridgeState={...bridgeState,user:payload.user||bridgeState.user,video:payload.video||null,hydrated:typeof payload.hydrated==='boolean'?payload.hydrated:bridgeState.hydrated};
+      if(payload)bridgeState={...bridgeState,user:!sessionVersion&&payload.user||bridgeState.user,video:payload.video||null,hydrated:typeof payload.hydrated==='boolean'?payload.hydrated:bridgeState.hydrated};
       if(currentContext&&currentContext.strategy==='decorate'){watch.updateContext(watchContext());watch.updateChrome(chromeData());}
       else if(currentContext&&currentContext.strategy==='replace')shell.updateChrome(chromeData());
       else if(currentContext&&currentContext.strategy==='adapt')nativeAdapter.updateChrome(chromeData(),callbacks);
@@ -1045,7 +1207,8 @@
     }
     if(type==='space-archives'&&payload) {
       const mid=String(payload.mid||'');
-      if(payload.href!==location.href || currentContext?.strategy!=='replace' || currentContext.mid!==mid ||
+      if(payload.href!==location.href || currentContext?.strategy!=='replace' || currentContext.mid!==mid || refreshPending.has('space-archives') ||
+         ApiClient.isNativeCurrent?.('space-archives',{mid,page:1},payload.href,payload.startedAt)===false ||
          !['space-home','space-upload'].includes(currentContext.route) || (archives.get(mid)||[]).length)return;
       archives.set(mid,Data.normalizeSpaceArchives(payload.payload,mid,profiles.get(mid)||{}));
       rerenderCurrentReplace();
@@ -1053,8 +1216,11 @@
   }
   function loadSettings(done) {
     const apply=result=>{
-      if(result?.bilitubeCoreSettings)settings={...defaults,...result.bilitubeCoreSettings};
-      if(Array.isArray(result?.[SIDEBAR_CONTENT_KEY]))sidebarHiddenItems=result[SIDEBAR_CONTENT_KEY];
+      const saved=key=>startupChanges.has(key)?startupChanges.get(key):result?.[key];
+      settings={...defaults,...saved('bilitubeCoreSettings')};
+      const sidebar=saved(SIDEBAR_CONTENT_KEY);
+      if(Array.isArray(sidebar))sidebarHiddenItems=sidebar;
+      startupChanges.clear();
       done();
     };
     const initial=globalThis.BiliTubeStartupSettings;
@@ -1062,21 +1228,29 @@
     if(initial){initial.then(apply,()=>apply(null));return;}
     try{
       chrome.storage.local.get(['bilitubeCoreSettings',SIDEBAR_CONTENT_KEY],result=>apply(chrome.runtime.lastError?null:result));
-    }catch{done();}
+    }catch{apply(null);}
   }
   function start() {
     addEventListener('message',onBridgeMessage);
+    if(!hasBridge) {
+      const syncRoute=()=>{if(bootStarted)mount('bridge-navigation');};
+      window.navigation?.addEventListener('currententrychange',syncRoute);
+      addEventListener('popstate',syncRoute);
+      addEventListener('hashchange',syncRoute);
+      addEventListener('pageshow',syncRoute);
+    }
+    addEventListener('pageshow',event=>{if(event.persisted)refreshWatchLaterOnResume(true);});
     // Offer a refresh after a long absence without replacing the user's place
     // in a feed or issuing background polling requests.
     if(document.addEventListener)document.addEventListener('visibilitychange',()=>{
       if(document.hidden){hiddenAt=Date.now();return;}
+      refreshWatchLaterOnResume(Boolean(hiddenAt));
       const stale=hiddenAt&&Date.now()-hiddenAt>=60000;hiddenAt=0;
       if(stale&&settings.enabled&&currentContext&&currentContext.strategy==='replace'&&!refreshPending.size){refreshStatus='stale';rerenderCurrentReplace();}
     });
     const systemThemeListener=()=>{if(settings.theme==='system')applyThemeOnly();};
     if(mediaQuery.addEventListener)mediaQuery.addEventListener('change',systemThemeListener);else if(mediaQuery.addListener)mediaQuery.addListener(systemThemeListener);
-    try{chrome.storage.onChanged.addListener((changes,area)=>{
-      if(area!=='local')return;
+    applyStorageChange=changes=>{
       const sidebarChange=changes[SIDEBAR_CONTENT_KEY];
       if(sidebarChange){
         sidebarHiddenItems=Array.isArray(sidebarChange.newValue)?sidebarChange.newValue:[];
@@ -1099,9 +1273,10 @@
         else {const root=shell.getRoot();if(root)for(const card of root.querySelectorAll('article'))if(card.__btCardItem&&card.__btPreviewHost)bindPreview(card,card.__btCardItem,card.__btPreviewHost);}
       }
       if(changed.includes('showSubscriptions')&&currentContext){
-        if(settings.showSubscriptions!==false)requestApi('subscriptions');
+        if(settings.showSubscriptions!==false&&!(currentContext.strategy==='adapt'&&Policy.nativeProfile(currentContext.route).compact))requestApi('subscriptions');
         updateSidebarChrome();
       }
+      if(changed.includes('sidebarCollapsed')&&currentContext?.strategy==='adapt')updateSidebarChrome();
       if(changed.includes('openWatchRecommendationsInNewTab')&&currentContext&&currentContext.strategy==='decorate')watch.updateRecommendationPreference();
       if(changed.includes('playerAmbient')&&currentContext&&currentContext.strategy==='decorate')watch.syncAmbient();
       if(currentContext&&currentContext.strategy==='replace'&&shell.getRoot()){
@@ -1119,20 +1294,21 @@
         if(changed.includes('watchLaterQuick'))window.BiliTubeUI.updateQuickControls(shell.getRoot(),callbacks);
         if(changed.includes('openHomeRecommendationsInNewTab')&&currentContext.route==='home')window.BiliTubeUI.updateRecommendationTargets(shell.getRoot(),settings.openHomeRecommendationsInNewTab!==false);
       }
-    });}catch{}
+    };
 
     settingsReady=true;
     const context=Policy.resolve(location);
-    const earlyFeed=context.strategy==='replace';
-    if(document.body&&(earlyFeed||documentReady)){boot();return;}
-    const observeBody=earlyFeed&&typeof MutationObserver==='function';
+    const earlyMount=context.strategy==='replace'||context.strategy==='adapt';
+    if(document.body&&(earlyMount||documentReady)){boot();return;}
+    const observeBody=earlyMount&&typeof MutationObserver==='function';
     // Home's embedded feed becomes available as the body parses.
     if(!observeBody||context.route!=='home'||homeCategory()!=='all')primeInitialRead(context);
     if(observeBody){
       const observer=new MutationObserver(()=>{
         if(!document.body)return;
         observer.disconnect();
-        if(Policy.resolve(location).strategy==='replace')boot();
+        const strategy=Policy.resolve(location).strategy;
+        if(strategy==='replace'||strategy==='adapt')boot();
       });
       observer.observe(document.documentElement,{childList:true});
     }
@@ -1141,6 +1317,28 @@
     if(bootStarted)return;
     bootStarted=true;
     mount('boot');
+    if(document.body.classList&&typeof MutationObserver==='function'){
+      let body=document.body;
+      let verifying=isVerificationPage();
+      const observer=new MutationObserver(()=>{
+        if(!document.body)return;
+        const replaced=body!==document.body;
+        if(replaced){
+          body=document.body;
+          observer.disconnect();
+          observeVerification();
+        }
+        const next=isVerificationPage();
+        if(!replaced&&next===verifying)return;
+        verifying=next;
+        if(settings.enabled)mount('verification-change');
+      });
+      const observeVerification=()=>{
+        observer.observe(document.documentElement,{childList:true});
+        observer.observe(body,{attributeFilter:['class']});
+      };
+      observeVerification();
+    }
     if(currentContext?.strategy==='decorate'){
       const bootGeneration=generation;
       const refreshPlayerState=()=>{if(bootGeneration===generation)post('state-only');};
@@ -1152,5 +1350,17 @@
     if(bootStarted && currentContext?.strategy==='replace' && currentContext.route.startsWith('search-'))post('state');
     if(settingsReady)boot();
   },{once:true});
+  try{chrome.storage.onChanged.addListener((changes,area)=>{
+    if(area!=='local')return;
+    const watchLaterUpdate=changes[WATCH_LATER_UPDATED_KEY]?.newValue;
+    if(watchLaterUpdate&&watchLaterUpdate.clientId!==watchLaterClientId){
+      invalidateWatchLaterState();
+      if(!document.hidden)refreshWatchLaterOnResume();
+    }
+    if(applyStorageChange){applyStorageChange(changes);return;}
+    for(const key of ['bilitubeCoreSettings',SIDEBAR_CONTENT_KEY]){
+      if(changes[key])startupChanges.set(key,changes[key].newValue);
+    }
+  });}catch{}
   loadSettings(start);
 })();

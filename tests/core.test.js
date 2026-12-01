@@ -44,6 +44,31 @@ test('explicit per-page native escape bypasses replacement', () => {
   assert.equal(Policy.resolve(loc('https://www.bilibili.com/history?bilitube_native=1')).strategy, 'passthrough');
   assert.equal(Policy.resolve(loc('https://space.bilibili.com/12345?bilitube_native=1')).strategy, 'passthrough');
 });
+
+test('modern site URLs choose the appropriate native layout and protect native workflow state', () => {
+  const cases = [
+    ['https://www.bilibili.com/c/douga/', 'section', 'browse'],
+    ['https://www.bilibili.com/v/popular/rank/all', 'ranking', 'browse'],
+    ['https://www.bilibili.com/bangumi/media/md42/', 'media-detail', 'detail'],
+    ['https://www.bilibili.com/list/42?sid=123', 'playlist-watch', 'watch'],
+    ['https://space.bilibili.com/42/fans/follow?fid=1', 'space-following', 'channel'],
+    ['https://live.bilibili.com/blanc/42', 'live-watch', 'watch'],
+    ['https://manga.bilibili.com/mc42/17', 'manga-reader', 'immersive'],
+    ['https://player.bilibili.com/player.html', 'embedded-watch', 'immersive'],
+    ['https://passport.bilibili.com/login', 'signin', 'transaction'],
+    ['https://pay.bilibili.com/pay-v2-web/bcoin_index', 'payment', 'transaction'],
+    ['https://future.bilibili.com/portal', 'service', 'service'],
+  ];
+  for(const [url,route,layout] of cases) {
+    const context=Policy.resolve(new URL(url));
+    assert.equal(context.route,route,url);
+    assert.equal(context.strategy,'adapt',url);
+    assert.equal(Policy.nativeProfile(route).layout,layout,url);
+  }
+  for(const url of ['https://api.live.bilibili.com/foo','https://www.bilibili.com/menu.json','https://bilibili.com.example.org/']) {
+    assert.equal(Policy.resolve(new URL(url)).strategy,'passthrough',url);
+  }
+});
 test('theme preference resolves without changing route state', () => {
   assert.equal(Theme.resolve('light', true), 'light');
   assert.equal(Theme.resolve('dark', false), 'dark');

@@ -7,10 +7,12 @@ function harness(href='https://search.bilibili.com/all?keyword=demo',readyState=
   const timers=new Map(),sent=[],posted=[];let next=0,listener;
   const context=vm.createContext({URL,URLSearchParams,location:new URL(href),BiliTubePolicy:require('../src/core/policy'),setTimeout:(fn,ms)=>{timers.set(++next,{fn,ms});return next},clearTimeout:id=>timers.delete(id),addEventListener:(type,fn)=>{if(type==='message')listener=fn},chrome:{runtime:{sendMessage:(message,reply)=>sent.push({message,reply})}}});
   context.window=context;
-  context.document={readyState};
+  context.document=new EventTarget();
+  context.document.readyState=readyState;
   context.postMessage=message=>posted.push(message);
   vm.runInContext(fs.readFileSync(require.resolve('../src/core/api-client.js'),'utf8'),context);
   return {api:context.BiliTubeApiClient,sent,timers,posted,
+    finishParsing(){context.document.readyState='interactive';context.document.dispatchEvent(new Event('readystatechange'));},
     tick(ms){for(const [id,timer] of [...timers])if(timer.ms===ms){timers.delete(id);timer.fn();}},
     deliver(payload,type='native-data'){context.payload=payload;context.type=type;context.listener=listener;vm.runInContext("listener({source:window,data:{source:'bilitube-bridge-core',type,payload}})",context);}};
 }
@@ -57,6 +59,18 @@ test('a worker error during parsing allows the embedded search results to win',a
   const native=snapshot();
   h.deliver(native);
   assert.equal(await pending,native.payload);
+  assert.equal(h.timers.size,0);
+});
+
+test('search with no embedded response surfaces its worker failure shortly after parsing',async()=>{
+  const h=harness(undefined,'loading');
+  const pending=h.api.request('search',{keyword:'demo',category:'all',nativeFirst:true});
+  h.tick(250);
+  const failure={code:-412};
+  h.sent[0].reply({ok:true,data:failure});
+  h.finishParsing();
+  h.tick(250);
+  assert.equal(await pending,failure);
   assert.equal(h.timers.size,0);
 });
 
@@ -110,6 +124,26 @@ test('an explicit refresh bypasses native snapshots and only accepts its fresh r
   assert.equal(h.sent.length,1);assert.equal(h.sent[0].message.params.forceFresh,true);
   h.deliver(snapshot());h.sent[0].reply({ok:true,data:{code:0,data:{result:['fresh']}}});
   assert.deepEqual((await pending).data.result,['fresh']);assert.equal(h.timers.size,0);
+});
+
+test('a native response dispatched before a refresh cannot repopulate the refreshed request cache', async () => {
+  const h=harness();
+  const params={keyword:'demo',category:'all',nativeFirst:true};
+  const old={...snapshot(),startedAt:Date.now()-1000};
+  const refresh=h.api.request('search',{...params,forceFresh:true});
+  const refreshed={code:0,data:{result:['refreshed']}};
+  h.sent[0].reply({ok:true,data:refreshed});
+  assert.equal(await refresh,refreshed);
+  h.deliver(old);
+
+  const next=h.api.request('search',params);
+  h.tick(250);
+  assert.equal(h.sent.length,2);
+  const current={...snapshot(),startedAt:Date.now()+1000,payload:{code:0,data:{result:['current native']}}};
+  h.deliver(current);
+  assert.equal(await next,current.payload);
+  h.deliver({...current,startedAt:current.startedAt-1,payload:{code:0,data:{result:['out of order']}}});
+  assert.equal(await h.api.request('search',params),current.payload);
 });
 
 test('route cancellation releases native waiters and prevents delayed fallback requests',async()=>{

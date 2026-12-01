@@ -1,0 +1,518 @@
+/* Shared shell for native documents, with space reserved only when a guide fits. */
+html.bt-native-adapted {
+  --bt-native-gutter: clamp(12px, 2.3vw, 38px);
+  --bt-native-guide-width: 0px;
+}
+
+html.bt-native-adapted body {
+  padding-block-start: var(--bt-topbar-h) !important;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted.bt-native-with-guide body {
+  padding-inline-start: var(--bt-native-guide-width) !important;
+}
+
+html.bt-native-adapted[data-bt-theme] body {
+  background-color: var(--bt-bg) !important;
+  color: var(--bt-text-primary);
+}
+
+@media (max-width: 1300px) {
+  html.bt-native-adapted :is(.bili-footer,.bili-footer .b-footer-wrap) {
+    min-width: 0 !important;
+    width: 100% !important;
+    margin-inline: 0 !important;
+    box-sizing: border-box;
+  }
+  html.bt-native-adapted .bili-footer .b-footer-wrap { flex-wrap: wrap; gap: 20px; padding-inline: 12px; }
+  html.bt-native-adapted .bili-footer :is(.link-box,.other-link,.footer-icons,.link-item,.text-con,.text-con__line) {
+    min-width: 0;
+    max-width: 100%;
+    flex-wrap: wrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  html.bt-native-adapted .bili-footer .footer-icons { justify-content: flex-start; }
+}
+
+#bilitube-native-layer {
+  position: fixed;
+  inset: 0 0 auto;
+  height: var(--bt-topbar-h);
+  z-index: 2147483000;
+  background: var(--bt-bg);
+  color: var(--bt-text-primary);
+}
+
+#bilitube-native-layer .bt-topbar {
+  position: relative;
+  top: auto;
+  border-bottom: 1px solid var(--bt-border);
+}
+
+.bt-native-guide { display: none; }
+
+@media (min-width: 1121px) {
+  html.bt-native-with-guide { --bt-native-guide-width: var(--bt-sidebar-w); }
+  html.bt-native-guide-collapsed { --bt-native-guide-width: var(--bt-sidebar-compact-w); }
+  .bt-native-guide {
+    display: block;
+    position: absolute;
+    inset: var(--bt-topbar-h) auto auto 0;
+    width: var(--bt-native-guide-width);
+    border-inline-end: 1px solid var(--bt-border);
+  }
+  .bt-native-guide > .bt-sidebar {
+    width: 100%;
+    height: calc(100dvh - var(--bt-topbar-h));
+  }
+}
+
+/* Workflows with their own navigation get a narrow, in-flow BiliTube toolbar. */
+html.bt-native-compact { --bt-topbar-h: 48px; }
+html.bt-native-adapted.bt-native-compact body { padding-block-start: 0 !important; }
+html.bt-native-compact #bilitube-native-layer { position: relative; }
+#bilitube-native-layer .bt-topbar-compact { grid-template-columns: minmax(0, 1fr) auto; }
+.bt-topbar-compact :is(.bt-search,.bt-create-button,.bt-notification-button,.bt-style-button,.bt-account),
+.bt-native-escape[hidden] { display: none !important; }
+.bt-topbar-compact .bt-brand strong { display: inline; }
+
+/* Browse / Explore. Native cards, chips and links retain their handlers. */
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(body,#app,.feedchannel,.feedchannel-body,.feedchannel-main,.popular-container) {
+  min-width: 0 !important;
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.feedchannel-main,.popular-container) {
+  width: auto !important;
+  max-width: 1560px !important;
+  margin-inline: auto !important;
+  padding-inline: var(--bt-native-gutter) !important;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.nav-tabs,.rank-tab-wrap,.feedchannel-main .channel-category) {
+  display: flex;
+  align-items: center;
+  max-width: 100%;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: thin;
+  border-color: var(--bt-border);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] .nav-tabs {
+  position: sticky;
+  top: var(--bt-topbar-h);
+  z-index: 5;
+  min-height: 56px;
+  margin-block: 0 14px;
+  background: var(--bt-bg);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.nav-tabs,.rank-tab-wrap) {
+  justify-content: flex-start;
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] .nav-tabs__item {
+  margin-inline-end: 0 !important;
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.nav-tabs__item,.rank-tab-wrap .rank-tab) {
+  flex: 0 0 auto;
+  min-height: 34px;
+  border-radius: 8px;
+  padding-inline: 12px;
+  color: var(--bt-text-primary);
+  background-color: var(--bt-chip);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] .nav-tabs__item--active {
+  background-color: var(--bt-accent);
+  color: var(--bt-bg);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.popular-video-container,.rank-container,.rank-list-wrap,.rank-list) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] .rank-list .rank-item {
+  margin-block: 8px;
+  padding-block: 12px;
+  border-radius: 12px;
+  background: var(--bt-surface);
+  color: var(--bt-text-primary);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.rank-item,.popular-list) :is(.title,.video-name) {
+  color: var(--bt-text-primary);
+}
+
+html.bt-native-adapted[data-bt-native-layout="browse"] :is(.rank-item,.video-card,.video-card__content,.feedchannel-main) :is(.cover,.cover-container,.bili-video-card__cover,.img) {
+  border-radius: var(--bt-media-radius);
+}
+
+/* Modern channel pages mount category filters and a hero in their own header. */
+html.bt-native-adapted[data-bt-native-route="section"] .feedchannel-header {
+  max-width: 1560px;
+  margin-inline: auto;
+  padding-inline: var(--bt-native-gutter);
+  box-sizing: border-box;
+}
+
+/* Search categories that use extra Bilibili filters keep their native form. */
+html.bt-native-adapted[data-bt-native-layout="results"] :is(body,#app,.search-layout,.search-header,.search-content) {
+  min-width: 0 !important;
+}
+
+html.bt-native-adapted[data-bt-native-layout="results"] .search-layout {
+  width: auto !important;
+  max-width: 1440px !important;
+  margin-inline: auto !important;
+  padding-inline: var(--bt-native-gutter) !important;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-layout="results"] :is(.search-header,.search-content) {
+  max-width: 100% !important;
+  color: var(--bt-text-primary);
+  background-color: var(--bt-bg);
+}
+
+html.bt-native-adapted[data-bt-native-layout="results"] .search-header {
+  margin-block-start: 0 !important;
+  padding-block-start: 12px !important;
+}
+
+html.bt-native-adapted[data-bt-native-layout="results"] :is(.search-tabs,.search-condition-row,.search-filter-row) {
+  max-width: 100%;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+html.bt-native-adapted[data-bt-native-layout="results"] :is(.bili-video-card__cover,.bili-live-card__cover,.bili-user-profile-view) {
+  border-radius: var(--bt-media-radius);
+}
+
+/* Channel banner, local tabs and their content share an alignment edge. */
+html.bt-native-adapted[data-bt-native-layout="channel"] :is(body,#app,.space-header,.space-navbar,.space-main) {
+  min-width: 0 !important;
+}
+
+html.bt-native-adapted[data-bt-native-layout="channel"] :is(.space-header,.space-navbar,.space-main) {
+  width: auto !important;
+  max-width: 1500px !important;
+  margin-inline: var(--bt-native-gutter) !important;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-layout="channel"] .space-header {
+  border-radius: 0 0 var(--bt-media-radius) var(--bt-media-radius);
+}
+
+html.bt-native-adapted[data-bt-native-layout="channel"] :is(.space-navbar,.nav-bar__main) {
+  top: var(--bt-topbar-h) !important;
+  background: var(--bt-bg);
+  color: var(--bt-text-primary);
+  border-color: var(--bt-border);
+}
+
+html.bt-native-adapted[data-bt-native-layout="channel"] .nav-bar__main-left {
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+
+/* Long-form reading and program details retain their native actions. */
+html.bt-native-adapted[data-bt-native-layout="detail"]:not([data-bt-native-route="manga-detail"])
+  :is(.article-container,.article-holder,.bili-opus-view,.opus-detail,.media-detail-wrp,.media-tab-wrp,.media-info-inner) {
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-route="media-detail"] :is(.media-info-inner,.media-tab-wrp) {
+  width: min(calc(100% - 2 * var(--bt-native-gutter)), 1240px) !important;
+  margin-inline: auto !important;
+}
+
+html.bt-native-adapted[data-bt-native-route="media-detail"] .media-tab-wrp {
+  color: var(--bt-text-primary);
+  background-color: var(--bt-bg);
+}
+
+html.bt-native-adapted[data-bt-native-route="media-detail"] :is(.media-info-content,.media-tab-nav,.media-tab-content,.media-tab-detail-wrp) {
+  width: 100% !important;
+  min-width: 0 !important;
+  max-width: 1240px;
+  margin-inline: auto;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-layout="catalog"] :is(.home-v3-app-container,.classroom-wrapper,.inner-content-wrapper) {
+  min-width: 0;
+  max-width: 100%;
+}
+
+html.bt-native-adapted[data-bt-native-layout="catalog"] :is(.classroom-wrapper>.banner,.media-cover,.bangumi-card,.live-card-cover) {
+  border-radius: var(--bt-media-radius);
+}
+
+html.bt-native-adapted[data-bt-native-route="courses"] .classroom-wrapper { margin-block-start: 0 !important; }
+
+/* This local header carries search and purchases, so it sits below the global bar. */
+html.bt-native-adapted[data-bt-native-route="manga"] :is(#root > div,[class~="min-w-[1000px]"]) { min-width: 0 !important; }
+html.bt-native-adapted[data-bt-native-route^="manga"] :is(#root > div > nav.fixed,.manga-navbar.p-fixed) { top: var(--bt-topbar-h) !important; }
+html.bt-native-adapted[data-bt-native-route="games"] .gc-header { top: var(--bt-topbar-h) !important; }
+html.bt-native-adapted:is([data-bt-native-route="live"],[data-bt-native-route="live-watch"]) .link-navbar-ctnr { top: var(--bt-topbar-h) !important; }
+
+html.bt-native-adapted[data-bt-native-route="articles"] #app :is(.main,.content,.feed,.feed-item,.article-item),
+html.bt-native-adapted[data-bt-native-route="manga-detail"] .size-ruler {
+  min-width: 0 !important;
+  max-width: 100% !important;
+}
+
+html.bt-native-adapted[data-bt-native-route="signin"] :is(#app,#app-main,.top-img,.login_wp,.login__main) {
+  min-width: 0 !important;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+
+html.bt-native-adapted[data-bt-native-route="signin"] .login__main {
+  width: min(100% - 24px, 980px);
+  height: auto;
+  margin-inline: auto;
+}
+
+html.bt-native-adapted[data-bt-native-route="tickets"] :is(.nav-header,.selector-wrapper,.selector-wrapper>.wrapper,.project-list-wrapper) {
+  width: min(calc(100% - 2 * var(--bt-native-gutter)), 1160px) !important;
+  min-width: 0 !important;
+  margin-inline: auto;
+}
+
+@media (max-width: 1040px) {
+  /* Fixed-format native tools can scroll without shifting the site toolbar. */
+  html.bt-native-adapted[data-bt-native-route="games"],
+  html.bt-native-adapted:is([data-bt-native-route="games"],[data-bt-native-route="manga-detail"],[data-bt-native-route="tickets"],[data-bt-native-route="media-detail"]) body,
+  html.bt-native-adapted[data-bt-native-layout="results"] body {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  html.bt-native-adapted:is([data-bt-native-route="games"],[data-bt-native-route="manga-detail"],[data-bt-native-route="tickets"],[data-bt-native-route="media-detail"]) body > :is(#app,#root,#main-stage),
+  html.bt-native-adapted[data-bt-native-layout="results"] .search-content {
+    min-width: 0 !important;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] :is(#app,.banner-wrapper,.banner-wrapper .swiper-container) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  html.bt-native-adapted[data-bt-native-route="games"] :is(.gc-header,.layout-container,.layout-content,.layout-content>.banner) {
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: 100%;
+    margin-inline: 0 !important;
+    box-sizing: border-box;
+  }
+  html.bt-native-adapted[data-bt-native-route="games"] :is(.gc-header,#biliGameFooter,.fullscreen-ad-overlay) {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="games"] .gc-header {
+    gap: 12px;
+    padding-inline: var(--bt-native-gutter);
+  }
+  html.bt-native-adapted[data-bt-native-route="games"] .layout-content { padding-inline: var(--bt-native-gutter); }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .nav-header {
+    height: auto !important;
+    min-height: 56px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 12px;
+    padding-block: 8px;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] :is(.nav-header-search-bar-wrapper,.nav-header-search-bar,.selector-content) {
+    flex: 1;
+    min-width: 0;
+    max-width: 100%;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .nav-header-search-bar { width: min(100%,360px); }
+  html.bt-native-adapted[data-bt-native-route="tickets"] :is(.city-list,.type-list,.order-list) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+    height: auto !important;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .selector-wrapper > .wrapper {
+    display: grid;
+    grid-template-columns: 3rem minmax(0, 1fr);
+    align-items: start;
+    min-height: 0;
+    height: auto !important;
+    padding-block: 6px;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .selector-wrapper > .wrapper > .title {
+    width: auto !important;
+    margin: 0;
+    white-space: nowrap;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] :is(.city-list,.type-list,.order-list) > li {
+    flex: 0 0 auto;
+    float: none;
+    width: auto !important;
+    margin-inline: 0;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .project-list-item { width: min(100%,560px) !important; }
+}
+
+@media (max-width: 920px) {
+  html.bt-native-adapted[data-bt-native-route="payment"] :is(.bili-header,.bili-header__bar,.pay-center-top-content) {
+    width: 100% !important;
+    min-width: 0 !important;
+  }
+  html.bt-native-adapted[data-bt-native-route="payment"] .pay-center-top-content-right { max-width: 100%; }
+  html.bt-native-adapted[data-bt-native-route="payment"] :is(.bili-header,.pay-center-top-content) {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="games"] #home-v2-content,
+  html.bt-native-adapted[data-bt-native-route="manga"] :is(#content-container,#root [class~="bg-inverse"]) {
+    max-width: 100%;
+    min-width: 0 !important;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="manga"] #root > div > nav.fixed > div {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="manga-detail"] .manga-navbar.p-fixed nav {
+    overflow-x: auto;
+    scrollbar-width: thin;
+    white-space: nowrap;
+  }
+  html.bt-native-adapted[data-bt-native-layout="browse"] :is(.video-card,.rank-item) { width: 100% !important; min-width: 0 !important; }
+  html.bt-native-adapted[data-bt-native-layout="browse"] :is(.video-card__content,.rank-item .img) {
+    flex: 0 0 min(38vw, 156px);
+    width: min(38vw, 156px) !important;
+    min-width: 0 !important;
+    height: auto;
+  }
+  html.bt-native-adapted[data-bt-native-layout="browse"] :is(.video-card__info,.rank-item .info,.rank-item .content) { min-width: 0; }
+  html.bt-native-adapted[data-bt-native-layout="browse"] .rank-item .num { flex: 0 0 26px; width: 26px; }
+  html.bt-native-adapted[data-bt-native-layout="browse"] .rank-tab-wrap .rank-tab { flex: 0 0 auto; }
+}
+
+/* Standalone readers and players fill the space below their toolbar. */
+html.bt-native-adapted[data-bt-native-layout="immersive"] :is(.reader-layout,#shinonome) {
+  position: fixed !important;
+  inset: var(--bt-topbar-h) 0 0 !important;
+  width: 100% !important;
+  height: auto !important;
+}
+
+html.bt-native-adapted:fullscreen #bilitube-native-layer,
+html.bt-native-adapted[data-bt-native-layout="watch"]:has(.bpx-player-container:is([data-screen="web"],[data-screen="full"])) #bilitube-native-layer {
+  display: none !important;
+}
+html.bt-native-adapted:fullscreen body,
+html.bt-native-adapted[data-bt-native-layout="watch"]:has(.bpx-player-container:is([data-screen="web"],[data-screen="full"])) body {
+  padding-block-start: 0 !important;
+}
+html.bt-native-adapted:fullscreen[data-bt-native-layout="immersive"] :is(.reader-layout,#shinonome) { inset-block-start: 0 !important; }
+
+@media (max-width: 760px) {
+  .bt-topbar:not(.bt-topbar-compact) .bt-native-escape { width: 30px; }
+  .bt-native-escape .bt-icon { width: 19px; height: 19px; }
+  html.bt-native-adapted[data-bt-native-layout="channel"] .space-main :is(.upload-content,.space-upload) { min-width: 0; max-width: 100%; }
+
+  html.bt-native-adapted[data-bt-native-layout="results"] .vui_tabs--nav { max-width: 100%; overflow-x: auto; scrollbar-width: thin; }
+  html.bt-native-adapted[data-bt-native-layout="results"] .vui_tabs--nav-item { flex: 0 0 auto; }
+  html.bt-native-adapted[data-bt-native-layout="results"] .vui_pagenation--btns { justify-content: center; flex-wrap: wrap; }
+  html.bt-native-adapted[data-bt-native-layout="results"] .vui_pagenation { max-width: 100%; }
+  html.bt-native-adapted[data-bt-native-route="bangumi-watch"] :is([class*="mediainfo_mediaTitle"],[class*="mediainfo_mediaInfo"]) {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+  html.bt-native-adapted[data-bt-native-route="bangumi-watch"] :is([class*="mediainfo_mediaInfo"],[class*="plp-l"]) {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  html.bt-native-adapted[data-bt-native-route="bangumi-watch"] .plp-layout:not(:has(.bpx-player-container:is([data-screen="web"],[data-screen="full"]))) {
+    max-width: 100%;
+    overflow-x: auto;
+  }
+
+  html.bt-native-adapted[data-bt-native-route="courses"] .classroom-wrapper {
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  html.bt-native-adapted[data-bt-native-route="courses"] .classroom-wrapper :is(.banner,.nav) {
+    width: 100%;
+    min-width: 0;
+  }
+
+  html.bt-native-adapted[data-bt-native-route="tickets"] .project-list-item {
+    display: grid;
+    grid-template-columns: minmax(90px, 36%) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+    height: auto !important;
+    padding: 12px;
+    box-sizing: border-box;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .project-list-item-img {
+    position: static !important;
+    width: 100% !important;
+    height: auto !important;
+    aspect-ratio: 3 / 4;
+    margin: 0;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .project-list-item-detail {
+    width: auto !important;
+    min-width: 0;
+    height: auto;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  html.bt-native-adapted[data-bt-native-route="tickets"] .project-list-item-title { overflow-wrap: anywhere; }
+
+  html.bt-native-adapted[data-bt-native-route="media-detail"] .media-info-inner {
+    display: grid !important;
+    grid-template-columns: minmax(78px, 26%) minmax(0, 1fr);
+    align-items: start;
+    gap: 12px;
+    padding-inline: 0 !important;
+  }
+  html.bt-native-adapted[data-bt-native-route="media-detail"] :is(.media-preview,.media-info-r,.media-info-datas,.media-info-btns,.media-info-count) {
+    width: 100% !important;
+    min-width: 0;
+    margin: 0;
+  }
+  html.bt-native-adapted[data-bt-native-route="media-detail"] .media-info-btns { display: flex; flex-wrap: wrap; gap: 6px; }
+  html.bt-native-adapted[data-bt-native-route="media-detail"] .media-info-score-wrp { float: none; width: auto; }
+  html.bt-native-adapted[data-bt-native-route="media-detail"] .bangumi-info-blurbg { width: 100%; min-width: 0; }
+
+  html.bt-native-adapted[data-bt-native-route="articles"] #app :is(.header,.article-item__meta,.article-item__stats) { flex-wrap: wrap; }
+  html.bt-native-adapted[data-bt-native-route="articles"] .article-item__left { min-width: 0; }
+  html.bt-native-adapted[data-bt-native-route="articles"] .article-item__right { flex-shrink: 0; }
+
+  html.bt-native-adapted[data-bt-native-route="signin"] :is(.top-img,.login-protocol) { width: 100% !important; }
+  html.bt-native-adapted[data-bt-native-route="signin"] .login__main { display: flex !important; justify-content: center; flex-wrap: wrap; gap: 12px; }
+  html.bt-native-adapted[data-bt-native-route="signin"] .login__main > * { max-width: 100%; }
+  html.bt-native-adapted[data-bt-native-route="signin"] #app { overflow-x: auto; }
+}
+
+@media (max-width: 640px) {
+  html.bt-native-adapted[data-bt-native-route="section"] .feedchannel-main .head-cards {
+    grid-template-columns: repeat(2,minmax(0,1fr)) !important;
+    gap: 20px 12px;
+  }
+  html.bt-native-adapted[data-bt-native-route="section"] .head-cards > .channel-carousel { grid-column: 1 / -1; }
+}

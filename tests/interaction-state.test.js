@@ -173,9 +173,10 @@ test('appending mixed dynamics preserves both first cards and updates both group
   assert.equal(feed.previousElementSibling.querySelector('span').textContent,'2 条更新');
 });
 
-function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeBody=false) {
+function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeBody=false,deferSettings=false) {
   const pending = [];
   const settingWrites = [];
+  const bridgePosts = [];
   const renders = [];
   const chromeUpdates = [];
   const events = new Map();
@@ -184,9 +185,9 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
   const documentClasses = new Set();
   const documentData = {};
   const watchCalls = {mount:0,updateContext:0,updateChrome:0,updateRecommendationPreference:0,destroy:0};
-  let timerId = 0, settingsReads = 0, bodyObserver;
-  let callbacks;
-  const root = {querySelector:() => null,append(){}};
+  let timerId = 0, settingsReads = 0, bodyObserver, settingsReply;
+  let callbacks, paginationTarget;
+  const root = {querySelector:selector=>selector==='[data-bt-feed]'?paginationTarget||null:null,append(){}};
   const noOp = () => {};
   const shell = {ensure:(_data,handlers) => {callbacks=handlers;return root;},getRoot:() => root,render:(route,data) => renders.push({route,...data}),setLoading:noOp,updateChrome:data=>chromeUpdates.push(data),updateTheme:noOp,setCollapsed:noOp,destroy:noOp};
   const context = vm.createContext({
@@ -208,8 +209,12 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
     matchMedia:() => ({matches:false,addEventListener:noOp}),
     setTimeout(fn, delay) { timers.set(++timerId,{fn,delay}); return timerId; },
     clearTimeout:id => timers.delete(id),
-    addEventListener:(name, fn) => events.set(name,fn), removeEventListener:(name,fn)=>{if(events.get(name)===fn)events.delete(name);}, postMessage:noOp,
-    chrome:{storage:{local:{get:(_keys,fn) => {settingsReads++;fn({bilitubeCoreSettings:initialSettings});}},onChanged:{addListener:fn=>events.set('storage',fn)}},
+    addEventListener:(name, fn) => events.set(name,fn), removeEventListener:(name,fn)=>{if(events.get(name)===fn)events.delete(name);}, postMessage:message=>bridgePosts.push(message),
+    chrome:{storage:{local:{get:(_keys,fn) => {
+      settingsReads++;
+      if(deferSettings)settingsReply=fn;
+      else fn({bilitubeCoreSettings:initialSettings});
+    }},onChanged:{addListener:fn=>events.set('storage',fn)}},
       runtime:{sendMessage:(message,reply) => settingWrites.push({message,reply})}},
     BiliTubePolicy:require('../src/core/policy'), BiliTubeTheme:require('../src/core/theme'), BiliTubeData:require('../src/core/data'),
     BiliTubeApiClient:{request:(type,params={},options={}) => new Promise(resolve => {
@@ -232,11 +237,24 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
   };
   vm.runInContext(source('app'),context);
   return {
-    renders,pending,settingWrites,watchCalls,documentAttributes,documentClasses,documentData,
+    renders,pending,settingWrites,bridgePosts,watchCalls,documentAttributes,documentClasses,documentData,
     act(name,...args){return callbacks[name](...args);},
     settingsReads:() => settingsReads,
     latest:() => renders.at(-1),
     latestChrome:() => chromeUpdates.at(-1),
+    observePagination(feed){
+      const observers=[];
+      paginationTarget={isConnected:true,dataset:{btFeed:feed}};
+      context.IntersectionObserver=class {
+        constructor(callback){this.callback=callback;observers.push(this);}
+        observe(){}
+        disconnect(){this.disconnected=true;}
+        intersect(){this.callback([{target:paginationTarget,isIntersecting:true}]);}
+      };
+      return observers;
+    },
+    setSession(token){context.document.cookie=`bili_jct=${token}`;},
+    async finishSettings(){settingsReply({bilitubeCoreSettings:initialSettings});await settle();},
     async changeSettings(patch){events.get('storage')({bilitubeCoreSettings:{newValue:patch}},'local');await settle();},
     async changeSidebarItems(items){events.get('storage')({bilitubeSidebarHiddenItems:{newValue:items}},'local');await settle();},
     async createBody(){
@@ -251,6 +269,12 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
     async reportBridgeState(){
       context.dispatchMessage = events.get('message');
       vm.runInContext("dispatchMessage({source:window,data:{source:'bilitube-bridge-core',type:'state',payload:{hydrated:true}}})",context);
+      await settle();
+    },
+    async replyBridge(post,result){
+      context.dispatchMessage=events.get('message');
+      context.bridgeReply={id:post.id,result};
+      vm.runInContext("dispatchMessage({source:window,data:{source:'bilitube-bridge-core',type:'write-result',payload:bridgeReply}})",context);
       await settle();
     },
     async navigate(url) {
@@ -496,6 +520,19 @@ test('a late favorite response cannot replace the current folder', async () => {
   assert.equal(h.latest().videos[0].title,'B');
 });
 
+test('a favorite deep link stays readable and pageable while the folder directory is unavailable', async () => {
+  const h=appHarness('https://space.bilibili.com/123/favlist?fid=101');
+  await h.reply('favorites',{mediaId:'101',page:1},{...favorite('101','First video'),folders:null,hasMore:true});
+  assert.equal(h.latest().selectedId,'101');
+  assert.deepEqual(Array.from(h.latest().videos,video=>video.title),['First video']);
+  assert.equal(h.latest().error,'');
+  h.act('loadMore','favorites');
+  const next={...favorite('101','Second video'),page:2,folders:{code:-403},resources:{code:0,data:{medias:[{bvid:'BVsecond',title:'Second video'}]}}};
+  await h.reply('favorites',{mediaId:'101',page:2},next);
+  assert.deepEqual(Array.from(h.latest().videos,video=>video.title),['First video','Second video']);
+  assert.equal(h.latest().hasMore,false);
+});
+
 test('favorite route changes without fid select the new owner default folder', async () => {
   const h = appHarness('https://space.bilibili.com/123/favlist?fid=101');
   await h.reply('favorites',{mediaId:'101'},favorite('101','A'));
@@ -644,6 +681,17 @@ test('theme and sidebar-only storage changes do not rebuild the feed', async () 
   await h.changeSettings({theme:'dark',sidebarCollapsed:true,showCardMeta:false});assert.equal(h.renders.length,count+1);
 });
 
+test('a storage change arriving during startup supersedes the outstanding settings snapshot',async()=>{
+  const h=appHarness('https://www.bilibili.com/',[],{enabled:true},false,false,true);
+  await h.changeSettings({enabled:false});
+  await h.changeSidebarItems(['history']);
+  await h.finishSettings();
+  assert.equal(h.pending.length,0);
+  assert.equal(h.renders.length,0);
+  await h.changeSettings({enabled:true});
+  assert.deepEqual(Array.from(h.latestChrome().sidebarHiddenItems),['history']);
+});
+
 test('route mounts restore saved appearance after leaving native passthrough', async () => {
   const home = 'https://www.bilibili.com/';
   const history = 'https://www.bilibili.com/history';
@@ -692,9 +740,11 @@ test('settings controls retain pending edits through storage notifications and r
   });
   context.window = context;
   vm.runInContext(fs.readFileSync(require.resolve('../src/options/options.js'),'utf8'),context);
-  const stored = {theme:'system',glassMode:false};
-  reads.shift()({bilitubeCoreSettings:stored});
+  const stored = {theme:'light',glassMode:false};
+  onChange({bilitubeCoreSettings:{newValue:stored}},'local');
+  reads.shift()({bilitubeCoreSettings:{theme:'system',glassMode:false}});
   const theme = getElementById('theme'), glass = getElementById('glassMode');
+  assert.equal(theme.value,'light');
   theme.value = 'dark';
   theme.listeners.get('change')[0]({currentTarget:theme});
   glass.checked = true;
@@ -768,6 +818,21 @@ test('refresh preserves results, rejects an older page and restarts pagination a
   h.act('loadMore','search');assert.ok(h.pending.some(item=>item.type==='search'&&item.params.page===2));
 });
 
+test('a callback queued by a previous observer does not paginate refreshed content', async () => {
+  const h=appHarness('https://www.bilibili.com/',[],{homeFollowedShelf:false,homeLiveShelf:false,homeBangumiShelf:false,homePopularShelf:false});
+  const observers=h.observePagination('home');
+  const home=title=>({code:0,data:{item:[{bvid:'BVtest',title}]}});
+  await h.reply('home',{page:1},home('Before refresh'));
+  const staleObserver=observers.at(-1);
+  h.act('refreshCurrent');
+  assert.equal(staleObserver.disconnected,true);
+  await h.reply('home',{page:1,forceFresh:true},home('After refresh'));
+  staleObserver.intersect();
+  assert.equal(h.pending.some(item=>item.type==='home'&&item.params.page===2),false);
+  observers.at(-1).intersect();
+  assert.equal(h.pending.some(item=>item.type==='home'&&item.params.page===2),true);
+});
+
 test('failed pagination retains content and retries the exact page without an observer retry loop', async () => {
   const h=appHarness('https://search.bilibili.com/video?keyword=demo');
   await h.reply('search',{}, {code:0,data:{numPages:4,result:[{bvid:'BVfirst',title:'First'}]}});
@@ -789,6 +854,90 @@ test('a failed Watch Later refresh keeps the last successful list visible', asyn
   assert.equal(h.latest().videos.length,0);assert.equal(h.latest().refreshStatus,'updated');
 });
 
+test('the nav endpoint’s confirmed logout clears a previously signed-in header', async () => {
+  const h=appHarness('https://www.bilibili.com/');
+  await h.reply('account',{}, {code:0,data:{mid:42,uname:'Previous account',isLogin:true}});
+  assert.equal(h.latestChrome().user.mid,'42');
+  h.act('refreshCurrent');
+  await h.reply('account',{forceFresh:true}, {code:-101,data:{isLogin:false}});
+  assert.equal(h.latestChrome().user.mid,'');
+  assert.equal(h.latestChrome().user.isLogin,false);
+});
+
+test('a worker response without cookies preserves a signed-in page’s account', async () => {
+  const h=appHarness('https://www.bilibili.com/',[],{},false,false,true);
+  h.setSession('fixture-session');
+  await h.finishSettings();
+  await h.reply('account',{}, {code:0,data:{mid:42,uname:'Current account',isLogin:true}});
+  h.act('refreshCurrent');
+  await h.reply('account',{forceFresh:true}, {code:-101,data:{isLogin:false}});
+  assert.equal(h.latestChrome().user.mid,'42');
+  assert.equal(h.latestChrome().user.isLogin,true);
+});
+
+test('an account switch recovers the current identity when the worker lacks same-site cookies', async () => {
+  const h=appHarness('https://www.bilibili.com/',[],{},false,false,true);
+  h.setSession('first-session');
+  await h.finishSettings();
+  await h.reply('account',{}, {code:0,data:{mid:42,uname:'First account',isLogin:true}});
+  h.setSession('second-session');
+  await h.navigate('https://www.bilibili.com/');
+  await h.reply('account',{sessionVersion:1}, {code:-101,data:{isLogin:false}});
+  const read=h.bridgePosts.find(post=>post.type==='write-api'&&post.request?.action==='account-read');
+  assert.ok(read,'the page-origin account read should follow the worker login failure');
+  await h.replyBridge(read,{code:0,data:{mid:84,uname:'Second account',isLogin:true}});
+  assert.equal(h.latestChrome().user.mid,'84');
+  assert.equal(h.latestChrome().user.name,'Second account');
+});
+
+test('a late page-origin account response cannot restore a previous session', async () => {
+  const h=appHarness('https://www.bilibili.com/',[],{},false,false,true);
+  h.setSession('first-session');
+  await h.finishSettings();
+  await h.reply('account',{}, {code:0,data:{mid:42,uname:'First account',isLogin:true}});
+  h.setSession('second-session');
+  await h.navigate('https://www.bilibili.com/');
+  await h.reply('account',{sessionVersion:1}, {code:-101,data:{isLogin:false}});
+  const read=h.bridgePosts.find(post=>post.type==='write-api'&&post.request?.action==='account-read');
+  assert.ok(read);
+  h.setSession('third-session');
+  await h.navigate('https://www.bilibili.com/');
+  await h.reply('account',{sessionVersion:2}, {code:0,data:{mid:126,uname:'Third account',isLogin:true}});
+  await h.replyBridge(read,{code:0,data:{mid:84,uname:'Second account',isLogin:true}});
+  assert.equal(h.latestChrome().user.mid,'126');
+  assert.equal(h.latestChrome().user.name,'Third account');
+});
+
+test('a confirmed page-origin logout clears the header even if a CSRF cookie remains', async () => {
+  const h=appHarness('https://www.bilibili.com/',[],{},false,false,true);
+  h.setSession('fixture-session');
+  await h.finishSettings();
+  await h.reply('account',{}, {code:0,data:{mid:42,uname:'Previous account',isLogin:true}});
+  h.act('refreshCurrent');
+  await h.reply('account',{forceFresh:true}, {code:-101,data:{isLogin:false}});
+  const read=h.bridgePosts.find(post=>post.type==='write-api'&&post.request?.action==='account-read');
+  assert.ok(read);
+  await h.replyBridge(read,{code:-101});
+  assert.equal(h.latestChrome().user.mid,'');
+  assert.equal(h.latestChrome().user.isLogin,false);
+});
+
+test('an incomplete page-origin account response does not replace a known identity', async () => {
+  for(const result of [null,{code:0,data:{}},{code:0,data:{isLogin:true}}]){
+    const h=appHarness('https://www.bilibili.com/',[],{},false,false,true);
+    h.setSession('fixture-session');
+    await h.finishSettings();
+    await h.reply('account',{}, {code:0,data:{mid:42,uname:'Current account',isLogin:true}});
+    h.act('refreshCurrent');
+    await h.reply('account',{forceFresh:true}, {code:-101,data:{isLogin:false}});
+    const read=h.bridgePosts.find(post=>post.type==='write-api'&&post.request?.action==='account-read');
+    assert.ok(read);
+    await h.replyBridge(read,result);
+    assert.equal(h.latestChrome().user.mid,'42');
+    assert.equal(h.latestChrome().user.name,'Current account');
+  }
+});
+
 test('a late background Watch Later preload cannot overwrite a newer page read',async()=>{
   const h=appHarness('https://www.bilibili.com/');
   await h.reply('account',{}, {code:0,data:{mid:123,uname:'User',isLogin:true}});
@@ -796,6 +945,20 @@ test('a late background Watch Later preload cannot overwrite a newer page read',
   await h.reply('watchlater',{nativeFirst:true},{code:0,data:{list:[{bvid:'BVnew',title:'New list'}]}});
   await h.reply('watchlater',{}, {code:0,data:{list:[{bvid:'BVold',title:'Old preload'}]}});
   h.act('refreshCurrent');assert.equal(h.latest().videos[0].title,'New list');
+});
+
+test('following a channel after an account switch does not reuse a previous in-flight action',async()=>{
+  const h=appHarness('https://space.bilibili.com/123');
+  h.setSession('first-session');
+  const previous=h.act('followSpace','123',false);
+  await settle();
+  h.setSession('next-session');
+  const next=h.act('followSpace','123',false);
+  await settle();
+  await h.reply('space-follow',{csrf:'first-session'},{code:0});
+  await h.reply('space-follow',{csrf:'next-session'},{code:0});
+  assert.equal(await previous,false);
+  assert.equal(await next,true);
 });
 
 test('fresh search results reset a previously advanced page counter', async () => {
@@ -848,10 +1011,13 @@ test('home reads only enabled shelves and fetches a shelf when it is enabled', a
   assert.equal(live.latest().loading,false);
 });
 
-test('an account with no favorite folders renders a successful empty state', async () => {
-  const h=appHarness('https://space.bilibili.com/123/favlist');
-  await h.reply('favorites',{}, {folders:{code:0,data:{list:[]}},resources:null,mediaId:'',page:1,hasMore:false});
-  assert.equal(h.latest().error,'');assert.equal(h.latest().hasMore,false);assert.equal(h.latest().videos.length,0);
+test('empty favorite folder responses render empty state without a stale folder selection', async () => {
+  for(const list of [[],null,[null,{}]]){
+    const h=appHarness('https://space.bilibili.com/123/favlist?fid=unavailable');
+    await h.reply('favorites',{}, {folders:{code:0,data:{list}},resources:null,mediaId:'',page:1,hasMore:false});
+    assert.equal(h.latest().selectedId,'');
+    assert.equal(h.latest().error,'');assert.equal(h.latest().hasMore,false);assert.equal(h.latest().videos.length,0);
+  }
 });
 
 test('failed feeds display a retry action instead of an end-of-list label', () => {
@@ -866,7 +1032,7 @@ for(const dismissal of ['Escape','blur','clear'])test(`late suggestions stay dis
   context.setTimeout=fn=>{scheduled=fn;return 1;};context.clearTimeout=()=>{};
   const header=ui.createTopbar({query:'demo'},{requestSearchSuggestions:()=>new Promise(resolve=>{reply=resolve;})});
   const input=header.querySelector('.bt-search-input');input.listeners.get('input')[0]();const pending=scheduled();
-  if(dismissal==='Escape')input.listeners.get('keydown')[0]({key:'Escape'});
+  if(dismissal==='Escape')input.listeners.get('keydown')[0]({key:'Escape',preventDefault(){}});
   else if(dismissal==='blur')input.listeners.get('blur')[0]();
   else {input.value='';input.listeners.get('input')[0]();input.value='demo';}
   reply(['demo suggestion']);await pending;assert.equal(header.querySelector('.bt-search-suggestions').hidden,true);
@@ -889,6 +1055,60 @@ test('empty search focus shows the native default word, history and trending pan
   assert.ok(panel.querySelector('.bt-search-trending'));
   assert.equal(panel.querySelector('.bt-search-rank').textContent, '1');
   assert.equal(panel.querySelector('.bt-search-trending-text').textContent, '热词展示');
+});
+
+test('focusing search again retries the default word and trending after a temporary API failure', async () => {
+  const {ui} = uiHarness();
+  let defaultRequests=0,trendingRequests=0;
+  const header=ui.createTopbar({route:'search-all'}, {
+    requestSearchDefaultWord:async()=>++defaultRequests===1?null:'Recovered default',
+    requestSearchTrending:async()=>++trendingRequests===1?null:{title:'Trending',items:[{keyword:'Recovered trend',position:1}]},
+  });
+  const input=header.querySelector('.bt-search-input');
+  input.listeners.get('focus')[0]();
+  await settle();
+  assert.equal(header.querySelector('.bt-search-suggestions').hidden,true);
+
+  input.listeners.get('blur')[0]();
+  input.listeners.get('focus')[0]();
+  await settle();
+  assert.equal(input.placeholder,'Recovered default');
+  assert.equal(header.querySelector('.bt-search-trending-text').textContent,'Recovered trend');
+});
+
+test('a late trending response preserves the history item selected with the keyboard', async () => {
+  const {ui,context}=uiHarness();
+  context.localStorage={getItem:()=>JSON.stringify(['Fixture history'])};
+  let finishTrending;
+  const header=ui.createTopbar({route:'search-all'},{
+    requestSearchTrending:()=>new Promise(resolve=>{finishTrending=resolve;}),
+  });
+  const input=header.querySelector('.bt-search-input');
+  input.listeners.get('focus')[0]();
+  await settle();
+  input.listeners.get('keydown')[0]({key:'ArrowDown',preventDefault(){}});
+  assert.equal(header.querySelector('.bt-search-history-item').attributes['aria-selected'],'true');
+
+  finishTrending({title:'Trending',items:[{keyword:'Later trend',position:1}]});
+  await settle();
+  assert.equal(header.querySelector('.bt-search-history-item').attributes['aria-selected'],'true');
+  assert.equal(input.attributes['aria-activedescendant'],header.querySelector('.bt-search-history-item').id);
+});
+
+test('finishing a partial fans directory rerenders the native visibility limit message', () => {
+  const {ui,document}=uiHarness();
+  const outlet=new Element('div');
+  outlet.querySelectorAll=selector=>[outlet.querySelector(selector)].filter(Boolean);
+  document.createDocumentFragment=()=>new Element('fragment');
+  const item={mid:'7',name:'Fixture',href:'https://space.bilibili.com/7'};
+  const previous={route:'space-fans',mid:'42',items:[item],connections:{items:[item],total:60,hasMore:true}};
+  const data={...previous,hasMore:false,connections:{...previous.connections,hasMore:false}};
+  ui.renderSpace(outlet,previous,{});
+  assert.equal(outlet.querySelector('.bt-channel-directory-limit'),null);
+  assert.equal(ui.appendFeed(outlet,'space-fans',data,previous,{}),false);
+  outlet.replaceChildren();
+  ui.renderSpace(outlet,data,{});
+  assert.match(outlet.querySelector('.bt-channel-directory-limit').textContent,/1 \/ 60/);
 });
 
 test('the home search has a stable label and still offers suggestions', async () => {
@@ -932,6 +1152,27 @@ test('search history renders in the empty focus panel and supports clear and rec
   assert.equal(JSON.parse(context.localStorage.getItem('bilitube_search_history'))[0].value, '新搜索');
 });
 
+test('an empty shared history replaces old site data and is read again when refocusing',async()=>{
+  const {ui,context}=uiHarness();
+  const key='bilitube_search_history';
+  let shared=[{value:'shared entry'}];
+  context.chrome={storage:{local:{get:(_key,done)=>done({[key]:shared})}}};
+  context.localStorage.setItem(key,JSON.stringify(['outdated copy']));
+  const header=ui.createTopbar();
+  const input=header.querySelector('.bt-search-input');
+  input.listeners.get('focus')[0]();
+  await settle();
+  assert.equal(header.querySelector('.bt-search-history-text').textContent,'shared entry');
+  assert.equal(context.localStorage.getItem(key),null);
+  shared=[];
+  context.localStorage.setItem(key,JSON.stringify(['older copy']));
+  input.listeners.get('blur')[0]();
+  input.listeners.get('focus')[0]();
+  await settle();
+  assert.equal(header.querySelector('.bt-search-history'),null);
+  assert.equal(context.localStorage.getItem(key),null);
+});
+
 test('late default-panel results stay dismissed after Escape or disabling suggestions', async () => {
   for (const dismissal of ['Escape','disabled']) {
     const {ui} = uiHarness();
@@ -942,7 +1183,7 @@ test('late default-panel results stay dismissed after Escape or disabling sugges
     const field = header.querySelector('.bt-search-input');
     const panel = header.querySelector('.bt-search-suggestions');
     field.listeners.get('focus')[0]();
-    if (dismissal === 'Escape') field.listeners.get('keydown')[0]({key:'Escape'});
+    if (dismissal === 'Escape') field.listeners.get('keydown')[0]({key:'Escape',preventDefault(){}});
     else ui.updateTopbar(header,{...data,settings:{searchSuggestions:false}});
     reply({title:'Fixture trends',items:[{keyword:'Hot topic',position:1}]});
     await settle();

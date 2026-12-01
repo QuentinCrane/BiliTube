@@ -50,10 +50,9 @@ test('the YouTube baseline is the default surface and glass mode is opt-in', () 
   assert.match(read('src/options/options.js'), /glassMode:false/);
 });
 
-test('the light baseline uses the YouTube accent instead of Bilibili cyan', () => {
+test('the light baseline shares its BiliTube accent with standalone native chrome', () => {
   const css = read('src/styles/core.css');
-  const block = css.match(/html\[data-bt-theme="light"\]\:not\(\.bt-glass-mode\)\{([^}]*)\}/);
+  const block = css.match(/[^\n]*html\[data-bt-theme="light"\][^{}]*#bilitube-native-layer\[data-bt-theme="light"\][^{}]*\{([^}]*)\}/);
   assert.ok(block, 'light baseline block must exist');
-  assert.match(block[1], /--bt-accent:#065fd4/);
-  assert.doesNotMatch(block[1], /--bt-accent:#00aeec/);
+  assert.match(block[1], /--bt-accent:#007297/);
 });

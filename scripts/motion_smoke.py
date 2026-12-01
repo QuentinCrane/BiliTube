@@ -42,7 +42,7 @@ def main() -> None:
     parser.add_argument('--out', default=str(ROOT / 'output' / 'ui-preview'))
     args = parser.parse_args()
 
-    out_dir = Path(args.out) / args.tag
+    out_dir = (Path(args.out) / args.tag).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     page = out_dir / 'fixture.html'
     build_page(ROOT, page)

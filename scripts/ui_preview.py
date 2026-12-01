@@ -19,6 +19,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BROWSER = r'C:\Program Files\Google\Chrome\Application\chrome.exe'
@@ -114,7 +115,9 @@ const render = (route, payload) => {
   shell.render(route, data);
 };
 document.documentElement.dataset.btTheme = theme;
-document.documentElement.dataset.btMotion = params.get('motion') || 'full';
+const flipProbe = params.get('probe') === 'flip';
+// Start the fixture without the route-entry animation so the probe measures card updates.
+document.documentElement.dataset.btMotion = flipProbe ? 'none' : (params.get('motion') || 'full');
 document.documentElement.classList.toggle('bt-glass-mode', params.get('glass') !== '0');
 const scenarios = {
   home: () => render('home', {route: 'home', category: 'all', videos: cards, shelves, loading: false, hasMore: true}),
@@ -193,7 +196,6 @@ const probe = async () => {
   const results = {};
   const baseData = {route: 'home', category: 'all', shelves: [], loading: false, hasMore: true};
   const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-  const settle = async () => { await sleep(600); await sleep(0); };
   const draw = (videos, extra = {}) => {
     render('home', {...baseData, videos, ...extra});
     document.body.offsetHeight; // flush layout so the next rect read is real
@@ -202,11 +204,16 @@ const probe = async () => {
     const target = animation.effect && animation.effect.target;
     return target && target.classList && target.classList.contains('bt-video-card');
   });
+  const settle = async () => {
+    await Promise.allSettled(cardAnimations().map(animation => animation.finished));
+    await new Promise(resolve => requestAnimationFrame(resolve));
+  };
   const list = cards.slice(0, 12);
   const reversed = [...list].reverse();
 
   // 1. Same-route reorder: every visible card is inverted.
   draw(list);
+  document.documentElement.dataset.btMotion = 'full';
   let nodes = [...document.querySelectorAll('.bt-video-card')];
   results.registered = nodes.length;
   draw(reversed);
@@ -282,7 +289,7 @@ try {
   window.__fixture = {cards, shelves, shell, motion, handlers, render};
   document.documentElement.dataset.btReady = '1';
   if (params.get('demo') === '1') { try { startDemo(); } catch (error) { document.documentElement.dataset.btError = String(error && error.stack || error); } }
-  if (params.get('probe') === 'flip') {
+  if (flipProbe) {
     probe().catch(error => { document.documentElement.dataset.btError = String(error && error.stack || error); });
   }
 } catch (error) {
@@ -300,12 +307,18 @@ window.addEventListener('unhandledrejection', function (event) {
 
 
 def build_page(source: Path, target: Path, body_script: str | None = None) -> None:
+    def resource_href(path: Path) -> str:
+        try:
+            return quote(Path(os.path.relpath(path, target.parent)).as_posix())
+        except ValueError:
+            return path.resolve().as_uri()
+
     modules = [f'src/core/{name}.js' for name in MODULES if (source / f'src/core/{name}.js').exists()]
     scripts = '\n'.join(
-        f'<script src="{Path(os.path.relpath(source / m, target.parent)).as_posix()}"></script>' for m in modules
+        f'<script src="{resource_href(source / m)}"></script>' for m in modules
     )
     styles = '\n'.join(
-        f'<link rel="stylesheet" href="{Path(os.path.relpath(source / s, target.parent)).as_posix()}">'
+        f'<link rel="stylesheet" href="{resource_href(source / s)}">'
         for s in ('src/styles/preflight.css', 'src/styles/core.css')
     )
     html = f"""<!doctype html>
@@ -325,27 +338,26 @@ def build_page(source: Path, target: Path, body_script: str | None = None) -> No
     target.write_text(html, encoding='utf-8')
 
 
+def run_browser(browser: str, url: str, arguments: list[str]) -> subprocess.CompletedProcess[str]:
+    with tempfile.TemporaryDirectory(prefix='bilitube-ui-preview-') as profile:
+        command = [browser, '--headless=new', '--disable-gpu', '--no-sandbox', f'--user-data-dir={profile}', *arguments, url]
+        return subprocess.run(command, capture_output=True, encoding='utf-8', errors='replace', timeout=180)
+
+
 def capture(browser: str, url: str, output: Path, width: int, height: int, scale: float, wait: int) -> None:
-    profile = Path(tempfile.gettempdir()) / 'bilitube-ui-preview-profile'
-    profile.mkdir(parents=True, exist_ok=True)
-    command = [
-        browser, '--headless=new', '--disable-gpu', '--no-sandbox', '--hide-scrollbars',
-        f'--user-data-dir={profile}', f'--window-size={width},{height}',
+    result = run_browser(browser, url, [
+        '--hide-scrollbars', f'--window-size={width},{height}',
         f'--force-device-scale-factor={scale}', f'--virtual-time-budget={wait}',
-        f'--screenshot={output}', url,
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=180)
-    if not output.exists():
+        f'--screenshot={output}',
+    ])
+    if result.returncode or not output.is_file():
         raise SystemExit(f'screenshot failed for {url}\n{result.stdout}\n{result.stderr}')
 
 
 def dump(browser: str, url: str, wait: int) -> str:
-    profile = Path(tempfile.gettempdir()) / 'bilitube-ui-preview-profile'
-    command = [
-        browser, '--headless=new', '--disable-gpu', '--no-sandbox',
-        f'--user-data-dir={profile}', f'--virtual-time-budget={wait}', '--dump-dom', url,
-    ]
-    result = subprocess.run(command, capture_output=True, text=True, timeout=180)
+    result = run_browser(browser, url, [f'--virtual-time-budget={wait}', '--dump-dom'])
+    if result.returncode or not result.stdout.strip():
+        raise SystemExit(f'DOM dump failed for {url}\n{result.stderr}')
     return result.stdout
 
 
@@ -367,7 +379,7 @@ def main() -> None:
     args = parser.parse_args()
 
     source = Path(args.source_dir).resolve()
-    out_dir = Path(args.out) / args.tag
+    out_dir = (Path(args.out) / args.tag).resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     page_path = out_dir / 'fixture.html'
     build_page(source, page_path)

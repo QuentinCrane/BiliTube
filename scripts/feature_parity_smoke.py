@@ -73,7 +73,6 @@ def check_home_video_actions(page, context):
     expect(page.locator('.bt-home-video-menu')).to_have_count(0)
     assert page.evaluate("!window.__requests.some(request=>request.type==='watchlater')")
     page.evaluate("""() => {
-      document.cookie='bili_jct=fixture;path=/';
       Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async url=>{window.__copiedVideo=url;}}});
     }""")
     more.click()
@@ -145,14 +144,12 @@ def check_search_creator(page, go):
     assert creator.bounding_box()['y'] < uploads.bounding_box()['y'] < results.first.bounding_box()['y']
     assert page.locator('.bt-search').evaluate('el=>Math.abs(el.getBoundingClientRect().x+el.offsetWidth/2-innerWidth/2)<2')
 
-    page.evaluate("document.cookie='bili_jct=fixture;path=/'")
     follow = creator.locator('.bt-subscribe')
     follow.click()
     expect(follow).to_have_attribute('aria-pressed', 'true')
     follow.click()
     expect(follow).to_have_attribute('aria-pressed', 'false')
     assert page.evaluate("__requests.filter(r=>r.type==='space-follow').map(r=>r.params.following)") == [False, True]
-    page.evaluate("document.cookie='bili_jct=;Max-Age=0;path=/'")
 
     page.locator('.bt-refresh-button').click()
     expect(uploads.locator('.bt-search-title')).to_have_count(2)
@@ -226,11 +223,14 @@ def main() -> None:
             if errors:
                 raise AssertionError(errors)
 
+        context.add_cookies([{'name':'bili_jct','value':'fixture','url':'https://www.bilibili.com/'}])
         go("https://www.bilibili.com/?fixtureHomeActions=1")
         check_home_video_actions(page, context)
         evidence["checks"].append("Home video actions stay available after refresh and pagination, work in shelves, and open within narrow viewports")
 
+        context.add_cookies([{'name':'bili_jct','value':'fixture','url':'https://search.bilibili.com/'}])
         check_search_creator(page, go)
+        page.evaluate("document.cookie='bili_jct=;Max-Age=0;path=/'")
         evidence["checks"].append("All search shows the matching creator and recent uploads without duplicates after refresh or pagination and recovers from a video-only response")
 
         go("https://search.bilibili.com/video?keyword=demo&order=click&duration=2")
@@ -238,7 +238,9 @@ def main() -> None:
         expect(page.locator(".bt-filter-group .is-active")).to_have_text(["最多播放", "10–30 分钟"])
         page.locator(".bt-site-directory summary").click()
         expect(page.locator(".bt-site-directory")).to_have_attribute("open", "")
-        assert page.locator(".bt-site-directory a").count() == 18
+        for host in ('manga', 'game', 'show', 'mall', 'link'):
+            assert page.locator(f'.bt-site-directory a[href^="https://{host}.bilibili.com/"]').count() == 1
+        assert page.locator('.bt-site-directory a[href*="/read/home"]').count() == 1
         expect(page.locator('[data-bt-group="explore"] > a[href$="/v/music/"]')).to_be_visible()
         native = page.locator(".bt-page-tools a").first.get_attribute("href")
         assert "order=click" in native and "duration=2" in native and "bilitube_native=1" in native
@@ -294,7 +296,6 @@ def main() -> None:
         evidence["checks"].append("dynamic image and discussion links reach an intact native detail page")
 
         go("https://www.bilibili.com/list/watchlater")
-        page.evaluate("document.cookie='bili_jct=fixture;path=/'")
         expect(page.locator(".bt-library-row")).to_have_count(3)
         page.locator(".bt-library-remove").first.click()
         expect(page.locator(".bt-library-row")).to_have_count(2)

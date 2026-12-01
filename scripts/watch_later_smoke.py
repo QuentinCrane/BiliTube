@@ -123,6 +123,22 @@ def main() -> None:
         assert page.evaluate('__fixture.writes.at(-1).aid') == 33
         page.close()
 
+        legacy=open_page(url='https://www.bilibili.com/video/av22')
+        legacy_button=legacy.locator('.bt-watchlater-watch')
+        expect(legacy_button).to_have_attribute('data-aid','22')
+        expect(legacy_button).to_have_attribute('data-bvid','')
+        legacy.evaluate('__fixture.holdNext=true')
+        legacy_button.click()
+        legacy.wait_for_function('__fixture.held !== null')
+        legacy.evaluate("history.pushState({},'', '/video/av33')")
+        expect(legacy_button).to_have_attribute('data-aid','33')
+        legacy.evaluate('__fixture.held()')
+        legacy.wait_for_function('__fixture.writes.length===1')
+        expect(legacy_button).not_to_have_attribute('aria-busy','true')
+        expect(legacy_button).to_have_attribute('aria-pressed','false')
+        assert legacy.evaluate('__fixture.writes[0].aid') == 22
+        legacy.close()
+
         home=open_page(url='https://www.bilibili.com/')
         quick=home.locator('.bt-watchlater-quick').first
         expect(quick).to_have_attribute('aria-pressed','true')
@@ -157,6 +173,37 @@ def main() -> None:
         expect(row).to_have_count(0)
         library.close()
 
+        session_page=open_page()
+        session_button=session_page.locator('.bt-watchlater-watch')
+        expect(session_button).to_have_attribute('aria-pressed','true')
+        session_page.evaluate('__fixture.holdNext=true')
+        session_button.click()
+        session_page.wait_for_function('__fixture.held !== null')
+        context.add_cookies([{'name':'bili_jct','value':'new-fixture-token','domain':'.bilibili.com','path':'/'}])
+        session_page.evaluate('__fixture.list=[]; __fixture.held()')
+        expect(session_button).not_to_have_attribute('aria-busy','true')
+        expect(session_button).to_have_attribute('aria-pressed','false')
+        assert session_page.evaluate('__fixture.writes.length') == 0
+        session_button.click()
+        expect(session_button).to_have_attribute('aria-pressed','true')
+        assert session_page.evaluate('__fixture.writes.map(({path,csrf})=>[path.split("/").at(-1),csrf])') == [
+            ['add','new-fixture-token'],
+        ]
+        session_page.close()
+
+        resumed=open_page(url='https://www.bilibili.com/list/watchlater')
+        resumed_items=resumed.locator('.bt-library-row:not(.bt-skeleton-library-row)')
+        expect(resumed_items).to_contain_text('BVfirst')
+        context.add_cookies([{'name':'bili_jct','value':'resumed-fixture-token','domain':'.bilibili.com','path':'/'}])
+        resumed.evaluate("""() => {
+          __fixture.list=[{bvid:'BVsecond',aid:22,title:'Current account',owner:{mid:7,name:'Fixture uploader'}}];
+          window.dispatchEvent(new PageTransitionEvent('pageshow',{persisted:true}));
+        }""")
+        expect(resumed_items).to_have_count(1)
+        expect(resumed_items).to_contain_text('Current account')
+        assert resumed.evaluate("__fixture.requests.some(request=>request.type==='watchlater'&&request.params.forceFresh)")
+        resumed.close()
+
         failed=open_page('?fail=1')
         failed_button=failed.locator('.bt-watchlater-watch')
         expect(failed_button).to_be_visible()
@@ -167,7 +214,7 @@ def main() -> None:
         assert failed.evaluate('__fixture.writes.length') == 0
         context.close()
         browser.close()
-    print('PASS: same-site fallback, add/remove, video navigation, delayed response, refresh overlapping removal, and failed reads')
+    print('PASS: fallback, add/remove, BV and AV navigation, delayed response, account changes during writes and on return, refresh overlap, and failed reads')
 
 
 if __name__ == '__main__':

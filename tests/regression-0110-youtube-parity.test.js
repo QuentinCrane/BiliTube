@@ -99,12 +99,12 @@ test('topbar mirrors YouTube desktop action hierarchy with dynamic, notification
   assert.match(css, /\.bt-notification-button/);
 });
 
-test('topbar keeps a direct YouTube style switch entry', () => {
+test('topbar keeps a direct standard and frosted appearance switch', () => {
   const ui = read('src/core/ui.js');
   const options = read('src/options/options.html');
   const css = read('src/styles/core.css');
   assert.match(ui, /bt-style-button/);
-  assert.match(ui, /切换到原版 YouTube Desktop 风格/);
+  assert.match(ui, /切换到标准界面/);
   assert.match(ui, /callbacks\.toggleVisualStyle/);
   assert.match(options, /id="glassMode"/);
   assert.match(options, /毛玻璃界面/);

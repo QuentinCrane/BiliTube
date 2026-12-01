@@ -39,11 +39,7 @@
         "*://www.bilibili.com/*",
         "*://search.bilibili.com/*",
         "*://space.bilibili.com/*",
-        "*://t.bilibili.com/*",
-        "*://message.bilibili.com/*",
-        "*://live.bilibili.com/*",
-        "*://member.bilibili.com/*",
-        "*://account.bilibili.com/*"
+        "*://t.bilibili.com/*"
       ],
       "js": [
         "src/page/bridge.js",
@@ -54,19 +50,19 @@
     },
     {
       "matches": [
-        "*://bilibili.com/*",
-        "*://www.bilibili.com/*",
-        "*://search.bilibili.com/*",
-        "*://space.bilibili.com/*",
-        "*://t.bilibili.com/*",
-        "*://message.bilibili.com/*",
-        "*://live.bilibili.com/*",
-        "*://member.bilibili.com/*",
-        "*://account.bilibili.com/*"
+        "*://*.bilibili.com/*"
+      ],
+      "exclude_matches": [
+        "*://api.bilibili.com/*",
+        "*://api.live.bilibili.com/*",
+        "*://api.vc.bilibili.com/*",
+        "*://s1.bilibili.com/*",
+        "*://data.bilibili.com/*"
       ],
       "css": [
         "src/styles/preflight.css",
-        "src/styles/core.css"
+        "src/styles/core.css",
+        "src/styles/native.css"
       ],
       "js": [
         "src/core/i18n.js",
