@@ -8,6 +8,12 @@
   const renderers = ['bili-comment-renderer', 'bili-comment-reply-renderer'];
   const branches = new Set([list, 'bili-comment-thread-renderer', 'bili-comment-replies-renderer', ...renderers]);
   const children = [...branches, 'bili-comment-user-info', 'bili-avatar'].filter(tag => tag !== list).join(',');
+  const richEditor = 'bili-comment-rich-textarea';
+  const editorChildren = new Map([
+    [list, 'bili-comments-header-renderer,bili-comment-box'],
+    ['bili-comments-header-renderer', 'bili-comment-box'],
+    ['bili-comment-box', richEditor],
+  ]);
   const ornamentRules = '#ornament { display: none !important; }';
   const rules = {
     'bili-comment-renderer': ornamentRules,
@@ -22,12 +28,17 @@
       }
     `,
     'bili-avatar': `[${avatarDecoration}] { display: none !important; }`,
+    // Moving the floating composer can queue several native mounts. The last
+    // root belongs to the current editor instance.
+    [richEditor]: '#input > .brt-root:has(~ .brt-root) { display: none !important; }',
   };
   const sheets = new Map();
   const roots = new Map();
   const pendingDefinitions = new Set();
   let listObserver;
   let listScopes = [];
+  let hideDecorations = false;
+  let fixEditor = false;
 
   function visit(scope, selector) {
     if (scope.matches?.(selector)) connect(scope);
@@ -94,8 +105,8 @@
       pendingDefinitions.delete(tag);
       if (!listObserver) return;
       if (tag === list) { observeLists(); return; }
-      for (const shadow of roots.keys()) {
-        if (shadow.host.isConnected && branches.has(shadow.host.localName)) visit(shadow, tag);
+      for (const [shadow, { selector }] of roots) {
+        if (shadow.host.isConnected && selector.split(',').includes(tag)) visit(shadow, tag);
       }
     });
   }
@@ -122,11 +133,15 @@
       sheet = sheets.get(tag);
       root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
     }
-    const entry = { sheet };
+    const selector = [
+      hideDecorations && branches.has(tag) ? children : '',
+      fixEditor ? editorChildren.get(tag) : '',
+    ].filter(Boolean).join(',');
+    const entry = { sheet, selector };
     roots.set(root, entry);
-    if (branches.has(tag)) {
-      entry.observer = observeHosts(root, children);
-      visit(root, children);
+    if (selector) {
+      entry.observer = observeHosts(root, selector);
+      visit(root, selector);
     } else if (tag === 'bili-avatar') {
       entry.observer = observeAvatar(host, root);
     }
@@ -161,18 +176,23 @@
   }
 
   function sync() {
-    const enabled = document.documentElement.hasAttribute(preference);
-    if (enabled && !listObserver) {
+    const html = document.documentElement;
+    const decorationsEnabled = html.hasAttribute(preference);
+    const editorEnabled = html.classList.contains('bt-watch-decorated');
+    if (hideDecorations === decorationsEnabled && fixEditor === editorEnabled) return;
+    hideDecorations = decorationsEnabled;
+    fixEditor = editorEnabled;
+    listObserver?.disconnect();
+    for (const [root, entry] of roots) release(root, entry);
+    listScopes = [];
+    if (hideDecorations || fixEditor) {
       listObserver = new MutationObserver(onListsChanged);
       observeLists();
-    } else if (!enabled && listObserver) {
-      listObserver.disconnect();
+    } else {
       listObserver = null;
-      listScopes = [];
-      for (const [root, entry] of roots) release(root, entry);
     }
   }
 
-  new MutationObserver(sync).observe(document.documentElement, { attributeFilter: [preference] });
+  new MutationObserver(sync).observe(document.documentElement, { attributeFilter: [preference, 'class'] });
   sync();
 })();

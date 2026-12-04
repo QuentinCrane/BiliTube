@@ -6,7 +6,7 @@ import json
 import os
 from pathlib import Path
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import expect, sync_playwright
 from feature_parity_smoke import MOCK
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -348,6 +348,39 @@ def main():
             settle(page)
             assert_columns(width)
         results.append({'checks': 'right column stays aligned above the breakpoint and below the full comment section on narrow windows; native wrappers retain their parents'})
+        page.close()
+
+        page = setup(1440)
+        mount(page, 'light')
+        page.add_script_tag(path=str(ROOT / 'src/page/comment-decorations.js'))
+        page.evaluate("""() => {
+          const openShadow = (parent, tag) => {
+            const host = document.createElement(tag);
+            const root = host.attachShadow({mode:'open'});
+            parent.append(host);
+            return root;
+          };
+          const list = openShadow(document.querySelector('#comment-module'), 'bili-comments');
+          const header = openShadow(list, 'bili-comments-header-renderer');
+          for (const parent of [header, list]) {
+            const box = openShadow(parent, 'bili-comment-box');
+            const textarea = openShadow(box, 'bili-comment-rich-textarea');
+            textarea.host.dataset.fixtureComposer = parent === header ? 'top' : 'reply';
+            textarea.innerHTML = '<div id="input">' +
+              '<div class="brt-root"><div class="brt-editor" contenteditable="true">Comment draft</div></div>'.repeat(2) +
+              '</div>';
+          }
+        }""")
+        for composer in ('top', 'reply'):
+            editors = page.locator(f'bili-comment-rich-textarea[data-fixture-composer="{composer}"] .brt-editor')
+            expect(editors).to_have_count(2)
+            expect(editors.first).to_be_hidden()
+            expect(editors.last).to_be_visible()
+            editors.last.fill('first line\nsecond line')
+            assert editors.last.inner_text() == 'first line\nsecond line'
+        page.evaluate('__watch.destroy()')
+        expect(page.locator('.brt-editor:visible')).to_have_count(4)
+        results.append({'checks': 'duplicate native comment editors are hidden for comments and replies, intentional line breaks are editable, and disabling restores native styling'})
         page.close()
         assert not errors, errors
         report = {'kind': 'isolated Watch layout fixtures', 'browser': browser.version, 'results': results, 'page_errors': errors}
