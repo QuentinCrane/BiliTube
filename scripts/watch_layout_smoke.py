@@ -303,6 +303,52 @@ def main():
         results.append({'checks': 'same-tab recommendations survive native class rewrites and preserve Ctrl-click'})
         page.evaluate('__watch.destroy()')
         page.close()
+
+        page = setup(1440)
+        page.evaluate("""() => {
+          const layout = document.querySelector('#mirror-vdcon');
+          const main = layout.querySelector('.left-container');
+          const aside = layout.querySelector('.right-container');
+          const inner = aside.firstElementChild;
+          const storage = document.createElement('div');
+          storage.className = 'fixed-sidenav-storage';
+          layout.prepend(storage);
+          document.querySelector('#comment-module').style.height = '1800px';
+          aside.style.left = '-20px';
+          inner.style.cssText = 'position:sticky;top:280px;left:-320px';
+          window.__columns = {layout,main,aside,inner,related:inner.querySelector('.recommend-list-v1')};
+        }""")
+
+        def assert_columns(width):
+            bounds = page.evaluate("""() => Object.fromEntries(
+              Object.entries({...__columns, comments:document.querySelector('#comment-module')})
+                .map(([name, node]) => [name, node.getBoundingClientRect().toJSON()]))""")
+            main, aside, inner, related = (bounds[name] for name in ('main', 'aside', 'inner', 'related'))
+            assert abs(aside['left'] - inner['left']) < .1 and abs(related['left'] - aside['left']) < .1, bounds
+            assert abs(aside['top'] - inner['top']) < .1, bounds
+            if width > 900:
+                assert aside['left'] >= main['right'] and abs(aside['top'] - main['top']) < .1, bounds
+            else:
+                assert abs(aside['left'] - main['left']) < .1 and related['top'] >= bounds['comments']['bottom'], bounds
+            assert page.evaluate("""() => {
+              const {layout,main,aside,inner,related}=__columns;
+              return main.parentNode === layout && aside.parentNode === layout &&
+                inner.parentNode === aside && related.parentNode === inner;
+            }""")
+
+        assert_columns(1440)
+        mount(page, 'light')
+        page.evaluate("""() => {
+          window.__hydrated=true;__watch.updateContext({});
+          __columns.inner.className = 'right-container-inner scroll-sticky';
+          window.scrollTo(0, 600);
+        }""")
+        for width in (1440, 1120, 901, 900, 390, 1440):
+            page.set_viewport_size({'width': width, 'height': 1000})
+            settle(page)
+            assert_columns(width)
+        results.append({'checks': 'right column stays aligned above the breakpoint and below the full comment section on narrow windows; native wrappers retain their parents'})
+        page.close()
         assert not errors, errors
         report = {'kind': 'isolated Watch layout fixtures', 'browser': browser.version, 'results': results, 'page_errors': errors}
         browser.close()
