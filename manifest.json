@@ -7,6 +7,13 @@
   "permissions": [
     "storage"
   ],
+  "optional_host_permissions": [
+    "https://huggingface.co/*",
+    "https://*.hf.co/*",
+    "https://*.huggingface.co/*",
+    "https://hf-mirror.com/*",
+    "https://*.hf-mirror.com/*"
+  ],
   "host_permissions": [
     "*://*.bilibili.com/*",
     "*://bilibili.com/*",
@@ -82,6 +89,9 @@
         "src/core/native-overlay.js",
         "src/core/native-adapter.js",
         "src/core/player-ambient.js",
+        "src/core/vfi-model-format.js",
+        "src/core/vfi-engine.js",
+        "src/core/player-interpolator.js",
         "src/core/watch.js",
         "src/core/app.js"
       ],

@@ -2,11 +2,12 @@
   const ui = root && root.BiliTubeUI || (typeof require === 'function' ? require('./ui.js') : null);
   const extract = root && root.BiliTubeExtract || (typeof require === 'function' ? require('./extract.js') : null);
   const ambient = root && root.BiliTubePlayerAmbient || (typeof require === 'function' ? require('./player-ambient.js') : null);
+  const interpolator = root && root.BiliTubePlayerInterpolator || (typeof require === 'function' ? require('./player-interpolator.js') : null);
   const overlay = root && root.BiliTubeNativeOverlay || (typeof require === 'function' ? require('./native-overlay.js') : null);
-  const api = factory(ui, extract, ambient, overlay);
+  const api = factory(ui, extract, ambient, interpolator, overlay);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BiliTubeWatch = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient, Overlay) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient, Interpolator, Overlay) {
   const T = (key, fallback, substitutions) => {
     const i18n = typeof globalThis !== 'undefined' && globalThis.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
@@ -61,6 +62,8 @@
     const marked = new Set();
     const ambient = Ambient && Ambient.createController(doc);
     let ambientHost = null;
+    const interpolator = Interpolator && Interpolator.createController(doc);
+    let interpolatorHost = null;
     let playerMode = '';
 
     function first(selectors, root = doc) {
@@ -200,6 +203,14 @@
       else ambient.setEnabled(enabled);
     }
 
+    function syncInterpolator() {
+      if (!interpolator || !layer) return;
+      const host = first(REGION_DEFS[4].selectors);
+      const config = callbacks.playerVfiConfig ? callbacks.playerVfiConfig() : { enabled: false };
+      if (host !== interpolatorHost) { interpolatorHost = host; interpolator.mount(host, config); }
+      else interpolator.setConfig(config);
+    }
+
     function discoverRegions() {
       pruneDetachedMarkers();
       let found = 0;
@@ -261,6 +272,7 @@
           startObservers(ready);
           syncPlayerMode();
           syncAmbient();
+          syncInterpolator();
         }
       }
     }
@@ -492,6 +504,7 @@
         if (web) { drawer?.close(); stopOverlayGuard(); stopRecommendationPreview(); }
         else startOverlayGuard();
         if (ambient && ambientHost) ambient.refresh();
+        if (interpolator && interpolatorHost) interpolator.refresh();
       }
       const nativeMode = web || wide;
       if (nativeMode) {
@@ -555,6 +568,7 @@
           // not by each of the many sibling nodes in a comment update.
           if (removedNodes) pruneDetachedMarkers();
           if (ambientHost?.isConnected === false) syncAmbient();
+          if (interpolatorHost?.isConnected === false) syncInterpolator();
           discoverAddedRegionBatch(roots, true, app => {
             if (!shallow.has(app)) observeOutsidePlayer(app, ambientHost);
           });
@@ -700,6 +714,7 @@
       startObservers(ready);
       syncPlayerMode();
       syncAmbient();
+      syncInterpolator();
       doc.documentElement.classList.add('bt-watch-decorated','bt-watch-ready');
       doc.documentElement.classList.remove('bilitube-watch-preflight');
       if (!recommendationListening) { doc.addEventListener('click', recommendationClick, true); doc.addEventListener('keydown', recommendationKeydown, true); recommendationListening = true; }
@@ -743,6 +758,7 @@
       if (!layer) return;
       syncPlayerMode();
       syncAmbient();
+      syncInterpolator();
     }
     function updateTheme(theme) {
       layerTheme = theme;
@@ -769,6 +785,8 @@
       stopObservers();
       if (ambient) ambient.destroy();
       ambientHost = null;
+      if (interpolator) interpolator.destroy();
+      interpolatorHost = null;
       playerMode = '';
       if (recommendationListening) { doc.removeEventListener('click', recommendationClick, true); doc.removeEventListener('keydown', recommendationKeydown, true); }
       recommendationListening = false;
@@ -792,7 +810,7 @@
       }
     }
 
-    return { mount, updateContext, updateChrome, updateTheme, updateRecommendationPreference, syncAmbient, toggleSidebar, destroy, revealNativeMeta };
+    return { mount, updateContext, updateChrome, updateTheme, updateRecommendationPreference, syncAmbient, syncInterpolator, toggleSidebar, destroy, revealNativeMeta };
   }
 
   return { createDecorator, MAX_RETRIES };

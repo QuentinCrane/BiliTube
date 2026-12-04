@@ -7,10 +7,10 @@
   const defaults = {
     enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true,
     homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true,
-    playerAmbient:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
+    playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
   };
-  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
-  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
+  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiMode','playerVfiTargetFps','playerVfiScale','playerVfiAnimeMode','playerVfiHud','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
+  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiAnimeMode','playerVfiHud','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
   const sidebarPanel = document.getElementById('sidebarItems');
   const sidebarFields = new Map();
@@ -19,6 +19,15 @@
   const status = document.getElementById('status');
   const pendingSidebarWrites = new Map();
   let statusTimer, settingsRevision=0, sidebarRevision=0, savedSidebarItems=[];
+  function syncVfiTargetFpsState() {
+    const modeNode = document.getElementById('playerVfiMode');
+    const fpsNode = document.getElementById('playerVfiTargetFps');
+    const fpsRow = document.getElementById('playerVfiTargetFpsRow');
+    if (!modeNode || !fpsNode) return;
+    const isFixed = modeNode.value === 'fixed';
+    fpsNode.disabled = !isFixed;
+    if (fpsRow) fpsRow.classList.toggle('is-disabled', !isFixed);
+  }
   function apply(settings) {
     for (const id of ids) {
       const node=document.getElementById(id); if(!node) continue;
@@ -26,9 +35,10 @@
       if(checkboxIds.has(id)) node.checked=Boolean(value);
       else {
         node.value=String(value ?? defaults[id]);
-        if(node.selectedIndex===-1)node.value=String(defaults[id]);
+        if(node.tagName==='SELECT' && node.selectedIndex===-1)node.value=String(defaults[id]);
       }
     }
+    syncVfiTargetFpsState();
   }
   function showSaveStatus(failed=Boolean(chrome.runtime.lastError)) {
     status.textContent = failed ? T('settings_save_failed','保存失败') : T('settings_saved','已保存，已打开的 Bilibili 页面会同步更新');
@@ -37,7 +47,15 @@
   }
   function save(event) {
     const node=event.currentTarget,id=node.id;
-    const value=checkboxIds.has(id)?node.checked:(id==='hoverPreviewDelay'?Number(node.value):node.value);
+    let value;
+    if (checkboxIds.has(id)) value = node.checked;
+    else if (id === 'hoverPreviewDelay') value = Number(node.value);
+    else if (id === 'playerVfiTargetFps') {
+      const parsed = Math.round(Number(node.value));
+      value = Number.isFinite(parsed) ? Math.max(30, Math.min(240, parsed)) : defaults.playerVfiTargetFps;
+      node.value = String(value);
+    } else value = node.value;
+    if (id === 'playerVfiMode') syncVfiTargetFpsState();
     const patch = {[id]:value};
     pendingWrites.set(id, patch);
     const finish = failed => {
@@ -158,4 +176,160 @@
   window.addEventListener('scroll', syncNav, { passive:true });
   navLinks.forEach(link => link.addEventListener('click', () => setTimeout(syncNav, 0)));
   syncNav();
+
+  // VFI WebGPU hardware probe & model cache manager
+  const VfiStore = window.BiliTubeVfiModelStore;
+  const VfiEngine = window.BiliTubeVfiEngine;
+  const gpuStatusEl = document.getElementById('vfiGpuStatus');
+  const modelStatusEl = document.getElementById('vfiModelStatus');
+  const sourceSelect = document.getElementById('vfiDownloadSource');
+  const downloadBtn = document.getElementById('vfiDownloadBtn');
+  const importBtn = document.getElementById('vfiImportBtn');
+  const clearBtn = document.getElementById('vfiClearBtn');
+  const fileInput = document.getElementById('vfiFileInput');
+  const progressWrap = document.getElementById('vfiProgressWrap');
+  const progressBar = document.getElementById('vfiProgress');
+  const progressText = document.getElementById('vfiProgressText');
+
+  function formatMiB(bytes) {
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  function setVfiBusy(busy) {
+    if (downloadBtn) downloadBtn.disabled = busy;
+    if (importBtn) importBtn.disabled = busy;
+    if (clearBtn) clearBtn.disabled = busy;
+    if (sourceSelect) sourceSelect.disabled = busy;
+  }
+
+  function renderVfiProgress({ phase, loaded, total }) {
+    if (!progressWrap || !progressBar || !progressText) return;
+    progressWrap.hidden = false;
+    if (phase === 'download') {
+      const pct = total > 0 ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
+      progressBar.value = pct;
+      progressText.textContent = total > 0
+        ? T('vfi_progress_download', `正在下载 ${formatMiB(loaded)} / ${formatMiB(total)} (${pct}%)`, [formatMiB(loaded), formatMiB(total), String(pct)])
+        : T('vfi_progress_download_unknown', `正在下载 ${formatMiB(loaded)}…`, [formatMiB(loaded)]);
+    } else if (phase === 'convert') {
+      progressBar.value = 92;
+      progressText.textContent = T('vfi_progress_convert', '正在转换为 FP16 WebGPU 权重…');
+    } else if (phase === 'save') {
+      progressBar.value = 98;
+      progressText.textContent = T('vfi_progress_save', '正在写入 IndexedDB 本地缓存…');
+    }
+  }
+
+  async function refreshVfiModelStatus() {
+    if (!modelStatusEl || !VfiStore) return;
+    try {
+      const meta = await VfiStore.getMeta();
+      if (!meta) {
+        modelStatusEl.textContent = T('vfi_model_missing', '未安装（需下载或导入）');
+        if (clearBtn) clearBtn.disabled = true;
+      } else {
+        const sizeLabel = formatMiB(meta.byteLength || 0);
+        modelStatusEl.textContent = T('vfi_model_installed', `RIFE ${meta.variant || 'v4.25-lite'} (${String(meta.dtype || 'f16').toUpperCase()}) · ${sizeLabel}`, [
+          meta.variant || 'v4.25-lite',
+          String(meta.dtype || 'f16').toUpperCase(),
+          sizeLabel,
+        ]);
+        if (clearBtn) clearBtn.disabled = false;
+      }
+    } catch {
+      modelStatusEl.textContent = T('vfi_model_missing', '未安装（需下载或导入）');
+    }
+  }
+
+  async function refreshVfiGpuStatus() {
+    if (!gpuStatusEl || !VfiEngine) return;
+    const cap = await VfiEngine.probeCapabilities();
+    if (!cap.supported) {
+      gpuStatusEl.textContent = cap.description === 'No WebGPU adapter'
+        ? T('vfi_gpu_no_adapter', '未检测到可用 WebGPU 显卡适配器（请确认浏览器已开启硬件加速）')
+        : T('vfi_gpu_unsupported', `不支持 (${cap.description})`);
+      return;
+    }
+    const f16Label = cap.f16 ? ' · f16' : '';
+    gpuStatusEl.textContent = `${cap.description || 'WebGPU'}${f16Label}`;
+  }
+
+  if (downloadBtn && VfiStore) {
+    downloadBtn.addEventListener('click', async () => {
+      const sourceKey = sourceSelect?.value || 'hf';
+      const fallbackKey = sourceKey === 'hf' ? 'mirror' : 'hf';
+      const origins = [
+        'https://huggingface.co/*',
+        'https://*.hf.co/*',
+        'https://*.huggingface.co/*',
+        'https://hf-mirror.com/*',
+        'https://*.hf-mirror.com/*',
+      ];
+      try {
+        if (chrome.permissions && typeof chrome.permissions.request === 'function') {
+          const granted = await chrome.permissions.request({ origins });
+          if (!granted) {
+            if (progressWrap) progressWrap.hidden = false;
+            if (progressText) progressText.textContent = T('vfi_perm_denied', '未授予模型下载域名权限');
+            return;
+          }
+        }
+        setVfiBusy(true);
+        try {
+          await VfiStore.downloadModel(sourceKey, renderVfiProgress);
+        } catch (primaryError) {
+          if (progressWrap) progressWrap.hidden = false;
+          if (progressText) progressText.textContent = T('vfi_retrying_fallback', '主源下载失败，正在尝试备用源…');
+          await VfiStore.downloadModel(fallbackKey, renderVfiProgress);
+        }
+        if (progressBar) progressBar.value = 100;
+        if (progressText) progressText.textContent = T('vfi_model_ready_toast', '模型准备完成，可开启 AI 补帧');
+        await refreshVfiModelStatus();
+      } catch (error) {
+        if (progressWrap) progressWrap.hidden = false;
+        if (progressText) progressText.textContent = `${T('vfi_download_failed', '模型下载失败')}: ${error?.message || error}`;
+      } finally {
+        setVfiBusy(false);
+        await refreshVfiModelStatus();
+      }
+    });
+  }
+
+  if (importBtn && fileInput && VfiStore) {
+    importBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', async () => {
+      const file = fileInput.files && fileInput.files[0];
+      fileInput.value = '';
+      if (!file) return;
+      try {
+        setVfiBusy(true);
+        const buf = await file.arrayBuffer();
+        await VfiStore.importArrayBuffer(buf, `file:${file.name}`, renderVfiProgress);
+        if (progressBar) progressBar.value = 100;
+        if (progressText) progressText.textContent = T('vfi_model_ready_toast', '模型导入并缓存完成');
+      } catch (error) {
+        if (progressWrap) progressWrap.hidden = false;
+        if (progressText) progressText.textContent = `${T('vfi_import_failed', '模型导入失败')}: ${error?.message || error}`;
+      } finally {
+        setVfiBusy(false);
+        await refreshVfiModelStatus();
+      }
+    });
+  }
+
+  if (clearBtn && VfiStore) {
+    clearBtn.addEventListener('click', async () => {
+      setVfiBusy(true);
+      try {
+        await VfiStore.deleteModel();
+        if (progressWrap) progressWrap.hidden = true;
+      } finally {
+        setVfiBusy(false);
+        await refreshVfiModelStatus();
+      }
+    });
+  }
+
+  refreshVfiGpuStatus();
+  refreshVfiModelStatus();
 })();
