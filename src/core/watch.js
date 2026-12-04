@@ -12,6 +12,7 @@
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
   };
   const MAX_RETRIES = 24;
+  const DETAIL_ROWS_PROPERTY = '--bt-watch-detail-rows';
   const REGION_DEFS = [
     { marker: 'bt-watch-native-layout', selectors: ['.video-container-v1', '#mirror-vdcon.video-container-v1', '.video-page-container', '.video-container'] },
     { marker: 'bt-native-watch-main', selectors: ['.video-container-v1 > .left-container', '#mirror-vdcon.video-container-v1 > .left-container', '.video-page-container > .left-container'] },
@@ -97,6 +98,7 @@
 
     function unmark(node) {
       if (node?.classList) for (const { marker } of REGION_DEFS) node.classList.remove(marker);
+      node?.style?.removeProperty?.(DETAIL_ROWS_PROPERTY);
       marked.delete(node);
     }
 
@@ -521,21 +523,27 @@
       stopObservers();
       setRecommendationHoverRoot(ready?.aside || null);
       if (typeof MutationObserver === 'function' && ready && ready.layout) {
-        const layout = ready.layout;
+        const { layout, main } = ready;
+        // Every direct child can occupy a detail row. Allow for pseudo-elements too.
+        const syncDetailRows = () => layout.style.setProperty(DETAIL_ROWS_PROPERTY, String(main.childElementCount + 2));
+        syncDetailRows();
         const shallow = new WeakSet();
         const internal = `${PLAYER_INTERIOR},#bilitube-watch-layer,.bt-watch-author-row`;
         regionObserver = new MutationObserver((mutations) => {
           const added = new Set();
           let removedNodes = false;
+          let mainChanged = false;
           for (const mutation of mutations) {
             if (mutation.target.closest?.(internal)) continue;
             if (mutation.removedNodes?.length) removedNodes = true;
+            if (mutation.target === main) mainChanged = true;
             for (const node of mutation.addedNodes || []) {
               if (node.nodeType !== 1 || !node.isConnected) continue;
               added.add(node);
               if (shallow.has(mutation.target)) observeOutsidePlayer(node, ambientHost);
             }
           }
+          if (mainChanged) syncDetailRows();
           const roots = [];
           for (const node of added) {
             let parent=node.parentElement;

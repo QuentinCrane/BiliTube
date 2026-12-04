@@ -14,7 +14,7 @@ test('Watch keeps Bilibili left/right columns as real layout boxes and bans disp
   assert.match(css, /\.bt-native-watch-aside\{[^}]*display\s*:\s*block!important/s);
 });
 
-test('Watch orders native left-column regions with flex order instead of cross-parent grid placement', () => {
+test('Desktop Watch orders native left-column regions with flex order', () => {
   const css = read('src/styles/core.css');
   assert.match(css, /\.bt-native-watch-player-host\{[^}]*order\s*:\s*0!important/s);
   assert.match(css, /\.bt-native-watch-info\{[^}]*order\s*:\s*1!important/s);

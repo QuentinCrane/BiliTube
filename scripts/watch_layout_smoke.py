@@ -185,8 +185,11 @@ def main():
             if width > 900:
                 assert related.bounding_box()['y'] == 72
             else:
-                main = page.locator('.bt-native-watch-main').bounding_box()
-                assert related.bounding_box()['y'] >= main['y'] + main['height']
+                description = page.locator('#v_desc').bounding_box()
+                recommendations = related.bounding_box()
+                comments = page.locator('#comment-module').bounding_box()
+                assert description['y'] + description['height'] <= recommendations['y'], (description, recommendations)
+                assert recommendations['y'] + recommendations['height'] <= comments['y'], (recommendations, comments)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
             page.screenshot(path=str(OUTPUT / f'{width}-ready.png'))
             score = page.evaluate('__shifts.reduce((a,b)=>a+b,0)')
@@ -310,18 +313,24 @@ def main():
           const main = layout.querySelector('.left-container');
           const aside = layout.querySelector('.right-container');
           const inner = aside.firstElementChild;
+          main.style.zIndex = '1';
           const storage = document.createElement('div');
           storage.className = 'fixed-sidenav-storage';
           layout.prepend(storage);
-          document.querySelector('#comment-module').style.height = '1800px';
+          const comments = document.querySelector('#comment-module');
+          comments.style.height = '1800px';
+          const tags = document.createElement('div');
+          tags.className = 'video-tag-container';
+          tags.textContent = 'Video tags';
+          main.append(tags);
           aside.style.left = '-20px';
           inner.style.cssText = 'position:sticky;top:280px;left:-320px';
-          window.__columns = {layout,main,aside,inner,related:inner.querySelector('.recommend-list-v1')};
+          window.__columns = {layout,main,aside,inner,tags,comments,related:inner.querySelector('.recommend-list-v1')};
         }""")
 
         def assert_columns(width):
             bounds = page.evaluate("""() => Object.fromEntries(
-              Object.entries({...__columns, comments:document.querySelector('#comment-module')})
+              Object.entries(__columns)
                 .map(([name, node]) => [name, node.getBoundingClientRect().toJSON()]))""")
             main, aside, inner, related = (bounds[name] for name in ('main', 'aside', 'inner', 'related'))
             assert abs(aside['left'] - inner['left']) < .1 and abs(related['left'] - aside['left']) < .1, bounds
@@ -329,25 +338,42 @@ def main():
             if width > 900:
                 assert aside['left'] >= main['right'] and abs(aside['top'] - main['top']) < .1, bounds
             else:
-                assert abs(aside['left'] - main['left']) < .1 and related['top'] >= bounds['comments']['bottom'], bounds
+                assert abs(aside['left'] - main['left']) < .1 and aside['top'] >= bounds['tags']['bottom'], bounds
+                assert aside['bottom'] <= bounds['comments']['top'], bounds
             assert page.evaluate("""() => {
-              const {layout,main,aside,inner,related}=__columns;
+              const {layout,main,aside,inner,related,comments}=__columns;
               return main.parentNode === layout && aside.parentNode === layout &&
-                inner.parentNode === aside && related.parentNode === inner;
+                inner.parentNode === aside && related.parentNode === inner && comments.parentNode === main;
             }""")
 
         assert_columns(1440)
+        page.set_viewport_size({'width':900,'height':1000})
+        settle(page)
+        assert_columns(900)
         mount(page, 'light')
         page.evaluate("""() => {
           window.__hydrated=true;__watch.updateContext({});
           __columns.inner.className = 'right-container-inner scroll-sticky';
+          __columns.comments.className = '';
+          const sections = Array.from({length:14}, (_, index) => {
+            const node = document.createElement('div');
+            node.textContent = 'Late native item ' + index;
+            return node;
+          });
+          __columns.tags.before(...sections);
           window.scrollTo(0, 600);
         }""")
         for width in (1440, 1120, 901, 900, 390, 1440):
             page.set_viewport_size({'width': width, 'height': 1000})
             settle(page)
             assert_columns(width)
-        results.append({'checks': 'right column stays aligned above the breakpoint and below the full comment section on narrow windows; native wrappers retain their parents'})
+        page.set_viewport_size({'width':390,'height':1000})
+        settle(page)
+        page.evaluate("__columns.related.style.paddingBottom='400px'")
+        settle(page)
+        assert_columns(390)
+        page.locator('.recommend-list-v1 a').first.click(trial=True)
+        results.append({'checks': 'recommendations precede comments in narrow prepaint and mounted layouts; late native rows, list growth and resizing keep both regions in place'})
         page.close()
 
         page = setup(1440)
