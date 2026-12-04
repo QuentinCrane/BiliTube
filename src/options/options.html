@@ -88,77 +88,6 @@
           <label class="row"><span><strong data-i18n="preview_delay">预览启动延迟</strong><small data-i18n="preview_delay_desc">避免鼠标快速扫过卡片时频繁请求视频。</small></span><select id="hoverPreviewDelay" aria-label="预览启动延迟" data-i18n-attr="aria-label:preview_delay"><option value="250">250 ms</option><option value="500">500 ms</option><option value="750">750 ms</option></select></label>
           <label class="row"><span><strong data-i18n="watch_later_quick">稍后再看快捷按钮</strong><small data-i18n="watch_later_quick_desc">悬停在封面上时，显示稍后再看按钮。</small></span><input id="watchLaterQuick" type="checkbox"></label>
         </div>
-
-        <section class="card vfi-settings" aria-labelledby="vfi-settings-title">
-          <header class="sidebar-settings-head">
-            <h3 id="vfi-settings-title" data-i18n="vfi_section_title">AI 视频补帧（WebGPU · 实验性）</h3>
-            <p data-i18n="vfi_section_desc">使用本地 WebGPU 运行 MIT 协议的 RIFE v4.25-lite 模型实时插帧，仅作用于视频层，不影响弹幕、字幕与控制栏（DRM 加密视频自动回退）。</p>
-          </header>
-          <label class="row"><span><strong data-i18n="vfi_enabled">启用 AI 视频补帧</strong><small data-i18n="vfi_enabled_desc">需先在下方下载或导入模型权重；播放原生高帧率或暂停时自动待机。</small></span><input id="playerVfi" type="checkbox"></label>
-          <label class="row">
-            <span><strong data-i18n="vfi_mode">补帧策略</strong><small data-i18n="vfi_mode_desc">决定何时介入补帧以及目标输出帧率。</small></span>
-            <select id="playerVfiMode" aria-label="补帧策略" data-i18n-attr="aria-label:vfi_mode">
-              <option value="auto" data-i18n="vfi_mode_auto">自动匹配屏幕刷新率</option>
-              <option value="fixed" data-i18n="vfi_mode_fixed">自定义目标帧率</option>
-              <option value="2x" data-i18n="vfi_mode_2x">2 倍帧率</option>
-              <option value="3x" data-i18n="vfi_mode_3x">3 倍帧率</option>
-              <option value="4x" data-i18n="vfi_mode_4x">4 倍帧率</option>
-              <option value="60" data-i18n="vfi_mode_60">仅对低帧率视频补至 60fps</option>
-            </select>
-          </label>
-          <label class="row" id="playerVfiTargetFpsRow">
-            <span><strong data-i18n="vfi_target_fps">自定义目标帧率 (fps)</strong><small data-i18n="vfi_target_fps_desc">仅在「自定义目标帧率」策略下生效，范围 30–240 fps（不超过显示器刷新率）。</small></span>
-            <input id="playerVfiTargetFps" type="number" min="30" max="240" step="1" list="vfiFpsPresets" aria-label="自定义目标帧率" data-i18n-attr="aria-label:vfi_target_fps">
-            <datalist id="vfiFpsPresets">
-              <option value="48"></option>
-              <option value="60"></option>
-              <option value="72"></option>
-              <option value="90"></option>
-              <option value="120"></option>
-              <option value="144"></option>
-              <option value="165"></option>
-              <option value="240"></option>
-            </datalist>
-          </label>
-          <label class="row">
-            <span><strong data-i18n="vfi_scale">光流计算分辨率</strong><small data-i18n="vfi_scale_desc">降低光流分辨率可显著减小显卡负载；自动模式会在掉帧时降档。</small></span>
-            <select id="playerVfiScale" aria-label="光流计算分辨率" data-i18n-attr="aria-label:vfi_scale">
-              <option value="auto" data-i18n="vfi_scale_auto">自动（推荐）</option>
-              <option value="0.5">0.5x（1080p 推荐）</option>
-              <option value="0.35">0.35x（2K / 节能）</option>
-              <option value="0.25">0.25x（4K / 核显）</option>
-              <option value="1.0">1.0x（原分辨率）</option>
-            </select>
-          </label>
-          <label class="row"><span><strong data-i18n="vfi_anime_mode">番剧去重帧（Anime Mode）</strong><small data-i18n="vfi_anime_mode_desc">跳过一拍二/一拍三动画中的重复帧，改善二次元番剧补帧顿挫感。</small></span><input id="playerVfiAnimeMode" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="vfi_hud">显示状态角标</strong><small data-i18n="vfi_hud_desc">在播放器左上角显示当前源帧率、目标帧率与单帧 GPU 耗时。</small></span><input id="playerVfiHud" type="checkbox"></label>
-
-          <div class="vfi-model-panel">
-            <div class="vfi-status-grid">
-              <div><span class="vfi-status-label" data-i18n="vfi_gpu_label">WebGPU 环境</span><strong id="vfiGpuStatus">检测中…</strong></div>
-              <div><span class="vfi-status-label" data-i18n="vfi_model_label">本地模型缓存</span><strong id="vfiModelStatus">检查中…</strong></div>
-            </div>
-            <div class="vfi-model-actions">
-              <select id="vfiDownloadSource" aria-label="模型下载源" data-i18n-attr="aria-label:vfi_download_source">
-                <option value="hf" data-i18n="vfi_source_hf">HuggingFace 官方</option>
-                <option value="mirror" data-i18n="vfi_source_mirror">HF-Mirror（镜像）</option>
-              </select>
-              <button type="button" class="vfi-btn vfi-btn-primary" id="vfiDownloadBtn" data-i18n="vfi_download_btn">一键下载并转换模型 (~11 MB)</button>
-              <button type="button" class="vfi-btn" id="vfiImportBtn" data-i18n="vfi_import_btn">导入本地模型 (.onnx / .btrife)</button>
-              <button type="button" class="vfi-btn" id="vfiClearBtn" data-i18n="vfi_clear_btn">清除缓存</button>
-              <input id="vfiFileInput" type="file" accept=".onnx,.btrife" hidden>
-            </div>
-            <div class="vfi-model-links">
-              <span data-i18n="vfi_manual_hint">模型文件：rife_v425_lite.onnx（MIT 协议，~21.6 MB，也可手动下载后导入）：</span>
-              <a href="https://huggingface.co/Gaurox/frameshift-models/resolve/main/rife/rife_v425_lite.onnx" target="_blank" rel="noreferrer" data-i18n="vfi_direct_hf">HuggingFace 直链</a>
-              <a href="https://hf-mirror.com/Gaurox/frameshift-models/resolve/main/rife/rife_v425_lite.onnx" target="_blank" rel="noreferrer" data-i18n="vfi_direct_mirror">HF-Mirror 直链</a>
-            </div>
-            <div id="vfiProgressWrap" class="vfi-progress-wrap" hidden>
-              <progress id="vfiProgress" max="100" value="0"></progress>
-              <span id="vfiProgressText"></span>
-            </div>
-          </div>
-        </section>
       </section>
 
       <section class="group" id="interaction">
@@ -201,9 +130,6 @@
   <div id="status" role="status" aria-live="polite"></div>
   <script src="../core/i18n.js"></script>
   <script src="../core/ui.js"></script>
-  <script src="../core/vfi-model-format.js"></script>
-  <script src="../core/vfi-model-store.js"></script>
-  <script src="../core/vfi-engine.js"></script>
   <script src="options.js"></script>
 </body>
 </html>
