@@ -32,6 +32,7 @@ body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
 .v-recommend-inline-player .bpx-player-container{width:100%;height:100%}
 .video-page-operator-card-small .info{margin-left:10px}.video-page-operator-card-small .title{word-break:break-all}
 .video-toolbar-container,.video-toolbar-left-main{display:flex}.video-toolbar-left{height:40px}.video-desc{height:80px}
+.video-tag-container{margin-block:16px 20px}.video-resource-list{display:flex;margin-block:24px}
 </style></head><body><header class="bili-header">Native header</header><div id="app">
 <div id="mirror-vdcon" class="video-container-v1"><div class="left-container">
 <div class="video-info-container"><h1>沿着海岸线，记录日落前的最后一束光</h1><div class="video-info-detail-list">12.8 万播放 · 2 天前</div></div>
@@ -40,7 +41,7 @@ body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
 <div id="v_desc" class="video-desc">傍晚的海风与远处的灯塔</div><div id="comment-module">评论</div>
 </div><aside class="right-container"><div class="right-container-inner">
 <div class="up-info-container"><a class="up-name" href="https://space.bilibili.com/123">海岸手记</a><button>关注</button></div>
-<div class="recommend-list-v1">__CARDS__</div></div></aside></div></div></body></html>"""
+<div class="recommend-list-v1"><div class="rec-list">__CARDS__</div><div class="rec-footer"><button>展开更多</button></div></div></div></aside></div></div></body></html>"""
 
 
 def main():
@@ -112,7 +113,7 @@ def main():
             page.evaluate("theme=>__watch.mount({bvid:'BVfixture',creator:{name:'海岸手记',href:'https://space.bilibili.com/123'}},{canDecorateAuthor:()=>__hydrated,toggleWatchLater:async()=>true,followSpace:async()=>true},theme,{href:location.href})", theme)
             settle(page)
 
-        for width, theme in [(320,'light'), (390,'light'), (1000,'dark'), (1440,'light'), (1920,'dark')]:
+        for width, theme in [(320,'light'), (390,'light'), (768,'dark'), (900,'light'), (1000,'dark'), (1440,'light'), (1920,'dark')]:
             page = setup(width, theme)
             before = geometry(page)
             assert before['player']['y'] == 72, before
@@ -182,19 +183,33 @@ def main():
             settle(page)
             related = page.locator('.recommend-list-v1')
             assert related.is_visible()
+            cards = related.locator('.rec-list > .video-page-card-small')
+            first, second, third = (cards.nth(index).bounding_box() for index in range(3))
+            info = cards.first.locator('.info').bounding_box()
             if width > 900:
                 assert related.bounding_box()['y'] == 72
+                assert info['x'] >= cover['x'] + cover['width'] and abs(info['y'] - cover['y']) < .1
             else:
                 description = page.locator('#v_desc').bounding_box()
                 recommendations = related.bounding_box()
                 comments = page.locator('#comment-module').bounding_box()
+                aside = page.locator('.bt-native-watch-aside').bounding_box()
                 assert description['y'] + description['height'] <= recommendations['y'], (description, recommendations)
                 assert recommendations['y'] + recommendations['height'] <= comments['y'], (recommendations, comments)
+                assert abs(recommendations['width'] - aside['width']) < .1, (recommendations, aside)
+                assert abs(cover['width'] - first['width']) < .1 and abs(cover['width'] / cover['height'] - 16 / 9) < .01
+                assert abs(info['x'] - cover['x']) < .1 and info['y'] >= cover['y'] + cover['height']
+                if width >= 540:
+                    assert abs(first['y'] - second['y']) < .1 and second['x'] > first['x'] + first['width'], (first, second)
+                    assert abs(second['x'] + second['width'] - recommendations['x'] - recommendations['width']) < .1
+                    assert third['y'] > max(first['y'] + first['height'], second['y'] + second['height'])
+                else:
+                    assert abs(first['x'] - second['x']) < .1 and second['y'] > first['y'] + first['height'], (first, second)
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
             page.screenshot(path=str(OUTPUT / f'{width}-ready.png'))
             score = page.evaluate('__shifts.reduce((a,b)=>a+b,0)')
             assert score < .001, (width, score)
-            results.append({'width': width, 'theme': theme, 'geometry': before, 'layoutShiftScore': score, 'checks': 'prepaint / mount / hydration geometry identical; native nodes retained; no horizontal overflow'})
+            results.append({'width': width, 'theme': theme, 'geometry': before, 'layoutShiftScore': score, 'checks': 'recommendation card layout, prepaint and hydration, native nodes, no horizontal overflow'})
 
             # The site creates the inline BPX player only after entering the cover.
             preview_cover = page.locator('.video-page-card-small .pic-box').first
@@ -322,7 +337,11 @@ def main():
           const tags = document.createElement('div');
           tags.className = 'video-tag-container';
           tags.textContent = 'Video tags';
-          main.append(tags);
+          const resources = document.createElement('div');
+          resources.className = 'video-resource-list';
+          resources.append(document.createElement('i'));
+          resources.firstElementChild.hidden = true;
+          main.append(tags, resources);
           aside.style.left = '-20px';
           inner.style.cssText = 'position:sticky;top:280px;left:-320px';
           window.__columns = {layout,main,aside,inner,tags,comments,related:inner.querySelector('.recommend-list-v1')};
@@ -339,6 +358,7 @@ def main():
                 assert aside['left'] >= main['right'] and abs(aside['top'] - main['top']) < .1, bounds
             else:
                 assert abs(aside['left'] - main['left']) < .1 and aside['top'] >= bounds['tags']['bottom'], bounds
+                assert aside['top'] - bounds['tags']['bottom'] <= 20, bounds
                 assert aside['bottom'] <= bounds['comments']['top'], bounds
             assert page.evaluate("""() => {
               const {layout,main,aside,inner,related,comments}=__columns;
