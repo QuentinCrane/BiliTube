@@ -67,6 +67,12 @@ html.bt-native-adapted[data-bt-theme] body {
     width: 100%;
     height: calc(100dvh - var(--bt-topbar-h));
   }
+  html.bt-native-guide-transitions:not([data-bt-motion="none"]) body {
+    transition: padding-inline-start .2s var(--bt-ease);
+  }
+  html.bt-native-guide-transitions:not([data-bt-motion="none"]) .bt-native-guide {
+    transition: width .2s var(--bt-ease);
+  }
 }
 
 /* Workflows with their own navigation get a narrow, in-flow BiliTube toolbar. */

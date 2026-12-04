@@ -332,17 +332,61 @@ def main():
             expect(guide).to_be_visible()
             expect(guide.locator('[data-bt-sidebar-item="animation"]')).to_have_attribute('aria-current', 'page')
             assert page.locator('.popular-container').bounding_box()['x'] >= 240
+            worker.evaluate("(settings) => chrome.storage.local.set({bilitubeCoreSettings:{...settings,motionMode:'full'}})", settings)
+            expect(html).to_have_attribute('data-bt-motion', 'full')
+            page.evaluate("""() => {
+              window.__guideFrames = [];
+              window.__drawerMotion = [];
+              document.addEventListener('transitionrun', event => {
+                const node = event.target;
+                if (node.matches('.bt-native-guide') && event.propertyName === 'width') {
+                  const sample = () => {
+                    const width = node.getBoundingClientRect().width;
+                    if (72 < width && width < 240) {
+                      __guideFrames.push([width, parseFloat(getComputedStyle(document.body).paddingInlineStart)]);
+                    } else if (node.getAnimations().some(animation => animation.transitionProperty === 'width')) {
+                      requestAnimationFrame(sample);
+                    }
+                  };
+                  requestAnimationFrame(sample);
+                }
+                if (node.matches('.bt-sidebar-drawer,.bt-sidebar-drawer-backdrop')) {
+                  __drawerMotion.push(event.propertyName);
+                }
+              });
+            }""")
             menu.click()
             expect(guide).to_have_css('width', '72px')
             assert page.locator('.popular-container').bounding_box()['x'] == 72
+            menu.click()
+            expect(guide).to_have_css('width', '240px')
+            guide_frames = page.evaluate('__guideFrames')
+            assert len(guide_frames) == 2, guide_frames
+            assert all(72 < width < 240 and abs(width - padding) < .1 for width, padding in guide_frames), guide_frames
+
             page.set_viewport_size({'width': 390, 'height': 820})
             expect(guide).to_be_hidden()
             assert page.evaluate('document.documentElement.scrollWidth===innerWidth')
+            backdrop = layer.locator('.bt-sidebar-drawer-backdrop')
+            expect(backdrop).to_have_count(0)
             menu.click()
             expect(layer.get_by_role('dialog', name='导航')).to_be_visible()
+            page.wait_for_function("['opacity','transform'].every(property => __drawerMotion.includes(property))")
+            expect(backdrop).to_have_css('opacity', '1')
+            page.evaluate('__drawerMotion.length = 0')
             page.keyboard.press('Escape')
             expect(menu).to_be_focused()
+            expect(backdrop).to_have_css('pointer-events', 'none')
+            page.wait_for_function("['opacity','transform'].every(property => __drawerMotion.includes(property))")
+            expect(backdrop).to_be_hidden()
             page.screenshot(path=str(OUTPUT / 'directory-390.png'))
+            worker.evaluate("(settings) => chrome.storage.local.set({bilitubeCoreSettings:settings})", settings)
+            expect(html).to_have_attribute('data-bt-motion', 'none')
+            menu.click()
+            expect(backdrop).to_have_css('opacity', '1')
+            assert backdrop.evaluate('node => [...node.getAnimations(), ...node.firstElementChild.getAnimations()].length') == 0
+            page.keyboard.press('Escape')
+            expect(backdrop).to_be_hidden()
 
             page.goto('https://live.bilibili.com/', wait_until='domcontentloaded')
             expect(html).to_have_attribute('data-bt-native-route', 'live')

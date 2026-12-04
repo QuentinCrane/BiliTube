@@ -36,10 +36,19 @@
     }
     function syncGuide() {
       if (!guide) return;
-      if (desktop?.matches) drawer?.close();
+      const html = doc.documentElement;
       const collapsed = currentData.settings?.sidebarCollapsed === true;
+      if (desktop?.matches) {
+        drawer?.close();
+        // The initial setting is applied before the guide enters the document.
+        if (layer.isConnected && html.classList.contains('bt-native-guide-collapsed') !== collapsed) {
+          html.classList.add('bt-native-guide-transitions');
+        }
+      } else {
+        html.classList.remove('bt-native-guide-transitions');
+      }
       guide.querySelector('[data-role="sidebar"]')?.classList.toggle('is-collapsed', collapsed);
-      doc.documentElement.classList.toggle('bt-native-guide-collapsed', collapsed);
+      html.classList.toggle('bt-native-guide-collapsed', collapsed);
     }
     function profileData(data) {
       if (!profile.compact) return { ...data, nativeEscape: true };
@@ -138,7 +147,7 @@
       currentData = {};
       currentCallbacks = {};
       const html = doc.documentElement;
-      html.classList.remove('bt-native-adapted','bt-history-view-chosen','bt-native-with-guide','bt-native-guide-collapsed','bt-native-site-header','bt-native-compact');
+      html.classList.remove('bt-native-adapted','bt-history-view-chosen','bt-native-with-guide','bt-native-guide-collapsed','bt-native-guide-transitions','bt-native-site-header','bt-native-compact');
       delete html.dataset.btNativeRoute;
       delete html.dataset.btNativeLayout;
     }

@@ -147,7 +147,7 @@ test('the guide expands by animating its track instead of snapping', () => {
   // The track and the guide element move together, so the content column slides.
   assert.match(css, /\.bt-body\{transition:grid-template-columns \.2s/s);
   assert.match(css, /\.bt-sidebar\{transition:width \.2s/s);
-  assert.match(css, /\.bt-sidebar-drawer\{transition:transform \.2s/s);
+  assert.match(css, /\.bt-sidebar-drawer\{transition:transform var\(--bt-sidebar-drawer-duration\)/s);
   // A style-switch opacity fade must never take over those shorthands again;
   // that is what silently disabled the collapse animation.
   assert.doesNotMatch(css, /:is\(\.bt-topbar,\.bt-sidebar,\.bt-sidebar-drawer,\.bt-chip-row\)\{transition:opacity/);

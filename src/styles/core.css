@@ -54,7 +54,7 @@ html[data-bt-theme="dark"],.bt-root[data-bt-theme="dark"],#bilitube-watch-layer[
   .bt-sidebar .bt-nav-item>.bt-nav-label{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .bt-sidebar .bt-sidebar-manage.is-compact-only{display:flex}
 }
-.bt-sidebar-drawer-backdrop{position:fixed;inset:var(--bt-topbar-h) 0 0;z-index:2147483500;background:rgba(0,0,0,.48);opacity:0;visibility:hidden;pointer-events:none;transition:opacity .16s ease,visibility 0s linear .16s}.bt-sidebar-drawer-backdrop.is-open{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}.bt-sidebar-drawer{position:absolute;left:0;top:0;bottom:0;width:var(--bt-sidebar-w);background:var(--bt-bg);box-shadow:8px 0 24px rgba(0,0,0,.18);transform:translateX(-100%);transition:transform .18s ease;overflow:hidden}.bt-sidebar-drawer-backdrop.is-open .bt-sidebar-drawer{transform:translateX(0)}.bt-sidebar.is-drawer{position:relative;top:0;width:100%;height:100%;background:var(--bt-bg)}
+.bt-sidebar-drawer-backdrop{position:fixed;inset:var(--bt-topbar-h) 0 0;z-index:2147483500;background:rgba(0,0,0,.48);opacity:0;visibility:hidden;pointer-events:none}.bt-sidebar-drawer-backdrop.is-open{opacity:1;visibility:visible;pointer-events:auto;transition-delay:0s}.bt-sidebar-drawer{position:absolute;left:0;top:0;bottom:0;width:var(--bt-sidebar-w);background:var(--bt-bg);box-shadow:8px 0 24px rgba(0,0,0,.18);transform:translateX(-100%);overflow:hidden}.bt-sidebar-drawer-backdrop.is-open .bt-sidebar-drawer{transform:translateX(0)}.bt-sidebar.is-drawer{position:relative;top:0;width:100%;height:100%;background:var(--bt-bg)}
 
 /* Main / shared cards */
 .bt-main{min-width:0;width:100%;max-width:1680px;margin:0 auto;padding:20px 28px 64px}.bt-page-heading{margin:4px 0 24px}.bt-page-heading h1{margin:0 0 8px;font-size:28px;line-height:1.3;font-weight:650}.bt-page-heading p{margin:0;color:var(--bt-text-secondary)}.bt-empty{padding:64px 16px;text-align:center;color:var(--bt-text-secondary)}.bt-inline-notice{margin:0 0 18px;padding:10px 12px;border-radius:10px;background:var(--bt-chip);color:var(--bt-text-secondary);font-size:13px}.bt-feed-sentinel{padding:36px 12px;text-align:center;color:var(--bt-text-secondary);font-size:13px}
@@ -91,7 +91,7 @@ html.bt-watch-decorated body{padding-top:var(--bt-topbar-h)!important;background
 html.bt-native-adapted:not(.bt-native-site-header) :is(.bili-header,#biliMainHeader,.mini-header,.international-header,.bili-header-v2),
 html.bilitube-watch-preflight :is(.bili-header,#biliMainHeader,.mini-header,.international-header,.bili-header-v2),
 html.bt-watch-decorated :is(.bili-header,#biliMainHeader,.mini-header,.international-header,.bili-header-v2){display:none!important}
-#bilitube-watch-layer{position:fixed;inset:0 0 auto 0;height:var(--bt-topbar-h);z-index:2147483000;background:var(--bt-bg);color:var(--bt-text-primary);pointer-events:none}#bilitube-watch-layer .bt-topbar,#bilitube-watch-layer .bt-sidebar-drawer-backdrop{pointer-events:auto}#bilitube-watch-layer .bt-topbar{position:relative;top:auto}
+#bilitube-watch-layer{position:fixed;inset:0 0 auto 0;height:var(--bt-topbar-h);z-index:2147483000;background:var(--bt-bg);color:var(--bt-text-primary);pointer-events:none}#bilitube-watch-layer .bt-topbar{position:relative;top:auto;pointer-events:auto}
 html:is(.bilitube-watch-preflight,.bt-watch-decorated,.bt-native-adapted[data-bt-native-route="playlist-watch"]){
   --bt-watch-action-bg:color-mix(in srgb,var(--bt-text-primary) 4%,transparent);
   --bt-watch-action-hover:color-mix(in srgb,var(--bt-text-primary) 8%,transparent);
@@ -473,7 +473,6 @@ html.bt-glass-mode .bt-video-card .bt-card-row{position:relative;z-index:2;margi
 /* These two own geometry transitions, so they must list opacity next to their
    own property instead of letting a style-switch fade reset the shorthand. */
 .bt-sidebar{transition:width .2s var(--bt-ease),opacity .12s var(--bt-ease)}
-.bt-sidebar-drawer{transition:transform .2s var(--bt-ease),opacity .12s var(--bt-ease)}
 /* Animate the guide track as well, so the content column slides with the guide
    instead of jumping while only the inner element narrows. */
 .bt-body{transition:grid-template-columns .2s var(--bt-ease)}
@@ -804,8 +803,18 @@ a.bt-dynamic-original:hover strong,a.bt-dynamic-original:focus-visible strong{te
 .bt-native-watch-info h1{letter-spacing:-.012em}
 
 /* Non-linear local transitions. Native Watch media never enters these scopes. */
-.bt-sidebar-drawer{transition:transform .32s var(--bt-ease-emphasized)}
-.bt-sidebar-drawer-backdrop{transition:opacity .24s var(--bt-ease-emphasized)}
+.bt-sidebar-drawer-backdrop{
+  --bt-sidebar-drawer-duration:.32s;
+  transition:opacity .24s var(--bt-ease-emphasized),visibility 0s linear var(--bt-sidebar-drawer-duration);
+}
+.bt-sidebar-drawer{transition:transform var(--bt-sidebar-drawer-duration) var(--bt-ease-emphasized)}
+/* The first toggle inserts the drawer in its open state. Supply its starting pose. */
+@starting-style{
+  .bt-sidebar-drawer-backdrop.is-open{opacity:0}
+  .bt-sidebar-drawer-backdrop.is-open .bt-sidebar-drawer{transform:translateX(-100%)}
+}
+html[data-bt-motion="none"] :is(.bt-body,.bt-sidebar,.bt-sidebar-drawer-backdrop,.bt-sidebar-drawer){transition:none}
+@media(prefers-reduced-motion:reduce){.bt-sidebar-drawer-backdrop{transition:none}}
 .bt-search-suggestions{transform-origin:50% 0;animation:bt-popover-enter .24s var(--bt-ease-emphasized) both}
 .bt-dialog{animation:bt-dialog-enter .34s var(--bt-ease-spring) both}
 .is-route-entering>:is(.bt-video-grid,.bt-search-list,.bt-dynamic-feed){animation:bt-results-enter .4s var(--bt-ease-emphasized) both}
