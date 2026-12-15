@@ -1,6 +1,7 @@
 'use strict';
 
 if (typeof importScripts === 'function') importScripts('core/wbi.js');
+if (typeof importScripts === 'function') importScripts('core/vfi-model-format.js', 'core/vfi-model-store.js');
 
 function t(key, fallback, substitutions) {
   try {
@@ -108,7 +109,14 @@ function loadDynamic(offset, documentId) {
 let wbiKeysCache = null;
 let wbiKeysPromise = null;
 function loadAccount(documentId) {
-  return cachedForDocument(documentId, 'account', 30000, () => json('https://api.bilibili.com/x/web-interface/nav'));
+  return cachedForDocument(documentId, 'account', 30000, async () => {
+    const nav = await json('https://api.bilibili.com/x/web-interface/nav');
+    // A guest response can still carry public signing keys. Reuse just those
+    // for pagination even though failed account reads must not be cached.
+    const keys = globalThis.BiliTubeWbi?.keysFromNav(nav);
+    if (keys) wbiKeysCache = { ...keys, timestamp:Date.now() };
+    return nav;
+  });
 }
 const HOME_REGION_RIDS = { knowledge:36, tech:188, game:4, music:3, film:181 };
 const SEARCH_TYPES = {video:'video',user:'bili_user',bangumi:'media_bangumi',media:'media_ft'};
@@ -123,10 +131,8 @@ async function getWbiKeys(documentId) {
   wbiKeysPromise = (async () => {
     try {
       // Account chrome and WBI signing need the same nav response at startup.
-      const nav = await loadAccount(documentId);
-      const keys = globalThis.BiliTubeWbi && globalThis.BiliTubeWbi.keysFromNav(nav);
-      if (!keys) return null;
-      wbiKeysCache = { ...keys, timestamp:Date.now() };
+      wbiKeysCache = null;
+      await loadAccount(documentId);
       return wbiKeysCache;
     } catch { return null; }
     finally { wbiKeysPromise = null; }
@@ -297,6 +303,9 @@ async function handle(type, params = {}, sender = {}) {
   if (type === 'account') return loadAccount(documentId);
   if (type === 'subscriptions') return cachedForDocument(documentId, 'subscriptions', 45000, () => json('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/nav'));
   if (type === 'dynamic') return loadDynamic(String(params.offset || ''), documentId);
+  // Fixed, read-only first pages. Only the requesting tab briefly caches the normalized rows.
+  if (type === 'sidebar-history') return json('https://api.bilibili.com/x/web-interface/history/cursor?type=archive&ps=20');
+  if (type === 'sidebar-dynamic') return json('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=video');
   if (type === 'watchlater') {
     const load = () => first([
       'https://api.bilibili.com/x/v2/history/toview/web',
@@ -463,8 +472,60 @@ function editSearchHistory(current, edit, legacy) {
   return next;
 }
 
+function encodeBase64Chunk(uint8) {
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < uint8.length; i += step) {
+    binary += String.fromCharCode(...uint8.subarray(i, i + step));
+  }
+  return btoa(binary);
+}
+
+if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onConnect) {
+  chrome.runtime.onConnect.addListener((port) => {
+    if (!port || port.name !== 'bilitube-vfi-model') return;
+    let disconnected = false;
+    port.onDisconnect.addListener(() => { disconnected = true; });
+    (async () => {
+      try {
+        const store = typeof BiliTubeVfiModelStore !== 'undefined' ? BiliTubeVfiModelStore : null;
+        if (!store) {
+          if (!disconnected) port.postMessage({ type: 'error', error: 'VFI model store unavailable' });
+          return;
+        }
+        const entry = await store.getModel();
+        if (disconnected) return;
+        if (!entry || !entry.buffer) {
+          port.postMessage({ type: 'missing' });
+          return;
+        }
+        const bytes = new Uint8Array(entry.buffer);
+        const chunkSize = 1024 * 1024;
+        const chunkCount = Math.ceil(bytes.byteLength / chunkSize);
+        port.postMessage({ type: 'meta', meta: entry.meta, totalBytes: bytes.byteLength, chunkCount });
+        for (let i = 0; i < chunkCount; i += 1) {
+          if (disconnected) return;
+          const slice = bytes.subarray(i * chunkSize, Math.min(bytes.byteLength, (i + 1) * chunkSize));
+          port.postMessage({ type: 'chunk', index: i, data: encodeBase64Chunk(slice) });
+        }
+        if (!disconnected) port.postMessage({ type: 'done' });
+      } catch (error) {
+        if (!disconnected) port.postMessage({ type: 'error', error: String(error && error.message || error) });
+      }
+    })();
+  });
+}
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
   if (!message) return false;
+  if (message.source === 'bilitube-vfi' && message.type === 'model-status') {
+    const store = typeof BiliTubeVfiModelStore !== 'undefined' ? BiliTubeVfiModelStore : null;
+    if (!store) { sendResponse({ ok: false, error: 'VFI model store unavailable' }); return false; }
+    store.getMeta()
+      .then(meta => sendResponse({ ok: true, meta }))
+      .catch(error => sendResponse({ ok: false, error: String(error && error.message || error) }));
+    return true;
+  }
   if (message.source === 'bilitube-control' && message.type === 'update-settings') {
     const patch = message.patch;
     if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return false;

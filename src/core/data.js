@@ -322,6 +322,49 @@
     }
     return output;
   }
+  function normalizeSidebarVideos(kind, payload, nowSeconds = Math.floor(Date.now() / 1000)) {
+    if (payload?.code !== 0) return [];
+    const videos = [], seen = new Set();
+    function add(item, identity = item.href) {
+      if (!item.title || seen.has(identity)) return;
+      seen.add(identity);
+      videos.push(item);
+    }
+    if (kind === 'dynamic') {
+      for (const {video, time} of normalizeDynamic(payload, nowSeconds)) {
+        if (!video || !/^BV[0-9A-Za-z]+$/.test(video.bvid)) continue;
+        const {title, href, thumbnail, duration, author} = video;
+        add({title, href, thumbnail, duration, author, time});
+        if (videos.length === 20) break;
+      }
+      return videos;
+    }
+    if (kind !== 'history' || !Array.isArray(payload.data?.list)) return [];
+    for (const item of payload.data.list) {
+      const record = item?.history;
+      if (!record || record.business !== 'archive') continue;
+      const bvid = String(record.bvid || '').trim();
+      const id = /^BV[0-9A-Za-z]+$/.test(bvid) ? bvid : /^[1-9]\d*$/.test(record.oid) ? `av${record.oid}` : '';
+      if (!id) continue;
+      const url = new URL(`https://www.bilibili.com/video/${id}`);
+      const page = Number(record.page);
+      if (Number.isSafeInteger(page) && page > 1) url.searchParams.set('p', page);
+      const identity = url.href;
+      const duration = Number(item.duration);
+      const seconds = Math.floor(Number(item.progress));
+      const finished = seconds === -1 || (duration > 0 && seconds >= duration);
+      const resume = !finished && Number.isSafeInteger(seconds) && seconds > 0 ? seconds : 0;
+      if (resume) url.searchParams.set('t', resume);
+      add({
+        title:String(item.title || '').trim(), href:url.href, thumbnail:mediaUrl(item.cover),
+        author:String(item.author_name || '').trim(), time:formatRelativeTime(item.view_at, nowSeconds),
+        duration:formatDuration(duration), elapsed:formatDuration(resume), finished,
+        progress:finished ? 1 : duration > 0 ? resume / duration : 0,
+      }, identity);
+      if (videos.length === 20) break;
+    }
+    return videos;
+  }
   function normalizeWatchLater(payload, nowSeconds = Math.floor(Date.now() / 1000)) {
     const items = payload && payload.code === 0 && payload.data && Array.isArray(payload.data.list) ? payload.data.list : [];
     return items.map((item) => {
@@ -591,5 +634,5 @@
       publishedText:String(item.publishedText || '').trim(), description:stripHtml(item.description||''),
     };
   }
-  return { absoluteUrl, mediaUrl, compactNumber, formatDuration, formatRelativeTime, stripHtml, homeCategoryKey, normalizeAccount, normalizeHome, normalizeHomeCategory, normalizeSpaceProfile, normalizeSpaceArchives, normalizeSpaceRelations, normalizeSubscriptions, normalizeDynamic, normalizeDynamicSubscriptions, normalizeWatchLater, normalizeFavoriteFolders, normalizeFavoriteResources, normalizeSearch, normalizeSearchDetail, normalizeSearchAll, normalizeSearchUsers, normalizeSearchMedia, normalizeSearchSuggestions, normalizeSearchDefaultWord, normalizeSearchTrending, normalizeLiveShelf, normalizeBangumiShelf, normalizePopularShelf, normalizeFollowedVideoShelf, normalizeSearchItem };
+  return { absoluteUrl, mediaUrl, compactNumber, formatDuration, formatRelativeTime, stripHtml, homeCategoryKey, normalizeAccount, normalizeHome, normalizeHomeCategory, normalizeSpaceProfile, normalizeSpaceArchives, normalizeSpaceRelations, normalizeSubscriptions, normalizeDynamic, normalizeDynamicSubscriptions, normalizeSidebarVideos, normalizeWatchLater, normalizeFavoriteFolders, normalizeFavoriteResources, normalizeSearch, normalizeSearchDetail, normalizeSearchAll, normalizeSearchUsers, normalizeSearchMedia, normalizeSearchSuggestions, normalizeSearchDefaultWord, normalizeSearchTrending, normalizeLiveShelf, normalizeBangumiShelf, normalizePopularShelf, normalizeFollowedVideoShelf, normalizeSearchItem };
 });

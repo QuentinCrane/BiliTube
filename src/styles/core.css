@@ -16,8 +16,8 @@
 }
 html[data-bt-theme="light"]{--bg1:#fff;--bg2:#f6f7f8;--bg3:#f1f2f3;--bg1_float:#fff;--text1:#18191c;--text2:#61666d;--text3:#9499a0;--line_regular:#e3e5e7;--graph_bg_thick:#e3e5e7;--brand_blue:#00aeec;color-scheme:light}
 html[data-bt-theme="dark"],.bt-root[data-bt-theme="dark"],#bilitube-watch-layer[data-bt-theme="dark"],#bilitube-native-layer[data-bt-theme="dark"]{--bt-bg:#0e1418;--bt-surface:#141c21;--bt-surface-hover:#202c33;--bt-text-primary:#f2f7f9;--bt-text-secondary:#a7b6bd;--bt-border:#2c3a42;--bt-border-strong:#3b4d56;--bt-chip:#1d2930;--bt-accent:#54caff;--bt-accent-strong:#8edfff;--bt-accent-soft:rgba(84,202,255,.14);--bt-shadow:0 16px 40px rgba(0,0,0,.26);--bt-shadow-hover:0 20px 48px rgba(0,0,0,.38);--bg1:#0e1418;--bg2:#141c21;--bg3:#202c33;--bg1_float:#141c21;--text1:#f2f7f9;--text2:#a7b6bd;--text3:#71838d;--line_regular:#2c3a42;--graph_bg_thick:#2c3a42;--brand_blue:#54caff;color-scheme:dark}
-:is(html[data-bt-theme="light"],#bilitube-native-layer[data-bt-theme="light"]):not(.bt-glass-mode,html.bt-glass-mode *){--bt-bg:#f7f9fb;--bt-surface:#fff;--bt-surface-hover:#e9f1f5;--bt-text-primary:#172733;--bt-text-secondary:#526471;--bt-border:#dbe5eb;--bt-border-strong:#bfcfd9;--bt-chip:#edf3f6;--bt-accent:#007297;--bt-accent-strong:#006988;--bt-accent-soft:rgba(0,114,151,.1);--bt-shadow:0 8px 24px rgba(20,55,69,.09);--bt-shadow-hover:0 12px 28px rgba(20,55,69,.14)}
-:is(html,.bt-root,#bilitube-watch-layer,#bilitube-native-layer)[data-bt-theme="dark"]:not(.bt-glass-mode,html.bt-glass-mode *){--bt-bg:#10181e;--bt-surface:#19252d;--bt-surface-hover:#243540;--bt-text-primary:#eff6fa;--bt-text-secondary:#aebfca;--bt-border:#2d404c;--bt-border-strong:#435a68;--bt-chip:#21313a;--bt-accent:#61c7e9;--bt-accent-strong:#7bd4f0;--bt-accent-soft:rgba(97,199,233,.14);--bt-shadow:0 12px 28px rgba(0,0,0,.22);--bt-shadow-hover:0 16px 36px rgba(0,0,0,.34)}
+:is(html[data-bt-theme="light"],#bilitube-native-layer[data-bt-theme="light"]):not(.bt-glass-mode,html.bt-glass-mode *){--bt-bg:#fafafb;--bt-surface:#ffffff;--bt-surface-hover:#eeeff3;--bt-text-primary:#18191e;--bt-text-secondary:#60636e;--bt-border:#e4e5ea;--bt-border-strong:#c6c9d2;--bt-chip:#f0f1f4;--bt-accent:#006ba6;--bt-accent-strong:#005f98;--bt-accent-soft:rgba(0,122,211,.10);--bt-shadow:0 8px 24px rgba(23,27,42,.09);--bt-shadow-hover:0 12px 28px rgba(23,27,42,.14);--bg1:var(--bt-bg);--bg2:var(--bt-surface);--bg3:var(--bt-chip);--bg1_float:var(--bt-surface);--text1:var(--bt-text-primary);--text2:var(--bt-text-secondary);--line_regular:var(--bt-border);--graph_bg_thick:var(--bt-border);--brand_blue:var(--bt-accent)}
+:is(html,.bt-root,#bilitube-watch-layer,#bilitube-native-layer)[data-bt-theme="dark"]:not(.bt-glass-mode,html.bt-glass-mode *){--bt-bg:#111216;--bt-surface:#1a1b20;--bt-surface-hover:#292b32;--bt-text-primary:#f3f4f7;--bt-text-secondary:#adb0bb;--bt-border:#303139;--bt-border-strong:#474a55;--bt-chip:#24262d;--bt-accent:#65bdff;--bt-accent-strong:#8accff;--bt-accent-soft:rgba(78,169,255,.16);--bt-shadow:0 12px 28px rgba(0,0,0,.22);--bt-shadow-hover:0 16px 36px rgba(0,0,0,.34);--bg1:var(--bt-bg);--bg2:var(--bt-surface);--bg3:var(--bt-chip);--bg1_float:var(--bt-surface);--text1:var(--bt-text-primary);--text2:var(--bt-text-secondary);--line_regular:var(--bt-border);--graph_bg_thick:var(--bt-border);--brand_blue:var(--bt-accent)}
 .bt-root,#bilitube-watch-layer,#bilitube-native-layer{color:var(--bt-text-primary);font-family:var(--bt-font)}
 .bt-root *,#bilitube-watch-layer *,#bilitube-native-layer *{box-sizing:border-box}
 .bt-root{font-size:14px;font-weight:400;line-height:1.5;min-height:100dvh;position:relative;z-index:2147482000;background:var(--bt-bg)}
@@ -120,19 +120,20 @@ html.bilitube-watch-preflight :where(#playerWrap,#bilibili-player-wrap,.video-pl
 .bt-native-watch-player-host{order:0!important;width:100%!important;max-width:none!important;min-width:0!important;aspect-ratio:16 / 9!important;height:auto!important;margin:0 0 10px!important;border-radius:0!important;overflow:hidden!important;background:#000!important;align-self:start!important}
 html.bilitube-watch-preflight:not(.bt-player-mini) :where(#playerWrap,#bilibili-player-wrap,.video-player-container,.player-wrap) :is(#bilibili-player,#bilibiliPlayer,.bpx-player-container,.bilibili-player),
 html.bt-watch-decorated:not(.bt-player-mini) .bt-native-watch-player-host :is(#bilibili-player,#bilibiliPlayer,.bpx-player-container,.bilibili-player){width:100%!important;max-width:none!important;height:100%!important;min-height:0!important;aspect-ratio:16 / 9!important;border-radius:0!important;overflow:hidden!important}
-/* Paint the four corners on two narrow strips. Rounding the overflow clips on
-   the video's ancestors adds player-sized render passes throughout playback. */
+/* One rounded clip keeps fractional video and progress-bar edges together. */
 html.bilitube-watch-preflight:not(.bt-player-wide,.bt-player-mini,.bt-player-web-fullscreen,.bt-player-browser-fullscreen) :where(#playerWrap,#bilibili-player-wrap,.video-player-container,.player-wrap),
 html.bt-watch-decorated:not(.bt-player-wide,.bt-player-mini,.bt-player-web-fullscreen,.bt-player-browser-fullscreen) .bt-native-watch-player-host{
   position:relative;
-  &::before,&::after{
-    content:"";position:absolute;inset:0 0 auto;height:12px;z-index:100;pointer-events:none;
-    --bt-corner-y:100%;
+  border-radius:12px!important;
+  overflow:hidden!important;
+  /* The composer extends below the picture. Only its top seam needs a cover. */
+  &:has(.bpx-player-sending-bar):is(html.bt-watch-danmaku-open *)::after{
+    content:"";position:absolute;inset:auto -1px calc(var(--bt-watch-sending-height) - 1px);
+    height:13px;z-index:100;pointer-events:none;
     background:
-      radial-gradient(circle at 100% var(--bt-corner-y),transparent 11.5px,var(--bt-bg) 12.5px) left / 12px 100% no-repeat,
-      radial-gradient(circle at 0 var(--bt-corner-y),transparent 11.5px,var(--bt-bg) 12.5px) right / 12px 100% no-repeat;
+      radial-gradient(circle at 100% 0,transparent 11.5px,var(--bt-bg) 12.5px) left / 13px 100% no-repeat,
+      radial-gradient(circle at 0 0,transparent 11.5px,var(--bt-bg) 12.5px) right / 13px 100% no-repeat;
   }
-  &::after{top:auto;bottom:var(--bt-watch-sending-height,0px);--bt-corner-y:0%}
 }
 html.bilitube-watch-preflight :where(.video-info-container,#viewbox_report,.video-info-v1),
 .bt-native-watch-info{order:1!important;width:100%!important;max-width:none!important;min-width:0!important;height:auto!important;min-height:0!important;max-height:none!important;margin:0 0 4px!important;padding:0!important;overflow:visible!important;color:var(--bt-text-primary)!important}html.bilitube-watch-preflight :where(.video-info-container,#viewbox_report,.video-info-v1) :is(.video-title,.video-title-h1,h1),
@@ -226,7 +227,7 @@ html:is(.bilitube-watch-preflight,.bt-watch-decorated) .recommend-list-v1 .next-
 html:is(.bilitube-watch-preflight,.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"])
   .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-wrap>.bpx-player-control-mask{background:none!important}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-wrap{
-  container:bt-player-controls / inline-size;--bt-player-panel:rgba(25,27,35,.91);--bt-player-control-bg:rgba(25,27,35,.68);
+  container:bt-player-controls / inline-size;--bt-player-panel:rgba(25,27,35,.91);--bt-player-control-bg:rgba(0,0,0,.20);
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:is([data-screen="web"],[data-screen="full"])
   :is(.bpx-player-control-wrap,.bpx-player-control-entity){height:auto!important}
@@ -242,8 +243,6 @@ html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) 
   min-height:0!important;height:auto!important;margin-top:0!important;padding:0 10px 6px!important;
   box-sizing:border-box;align-items:center!important;gap:4px 6px;flex-wrap:wrap;
 }
-html.bt-glass-mode:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"])
-  .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-wrap{--bt-player-control-bg:rgba(20,24,33,.62)}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom :is(.bpx-player-control-bottom-left,.bpx-player-control-bottom-right){
   box-sizing:border-box;min-width:0;max-width:100%;flex:0 1 auto!important;flex-wrap:wrap;
   align-items:center!important;
@@ -277,15 +276,28 @@ html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) 
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom :is(.bpx-player-ctrl-btn,.bpx-player-dm-setting)[data-control-collapsed="true"]:not([hidden],[style*="display: none" i],[style*="display:none" i]){display:block!important}
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom :is(.bpx-player-dm-switch,.bpx-player-video-inputbar)[data-control-collapsed="true"]:not([hidden],[style*="display: none" i],[style*="display:none" i]){display:flex!important}
 }
-/* BPX's inline-flex SVG holder can be shorter or taller than the scaled icon. */
+/* Size direct controls by height. The same BPX slot holds square transport icons
+   and wide Dolby / Hi-Res wordmarks. Let the viewBox size the hit area too. */
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn>.bpx-player-ctrl-btn-icon{
-  height:var(--bt-player-icon)!important;align-content:center;line-height:var(--bt-player-icon)!important;
+  width:max-content!important;height:var(--bt-player-icon)!important;margin-inline:auto;align-content:center;line-height:var(--bt-player-icon)!important;
+  filter:drop-shadow(0 1px 1px rgba(0,0,0,.6));
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn>.bpx-player-ctrl-btn-icon>.bpx-common-svg-icon{
-  height:100%!important;align-items:center;justify-content:center;vertical-align:top;
+  width:max-content!important;height:100%!important;align-items:center;justify-content:center;vertical-align:top;
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn>.bpx-player-ctrl-btn-icon svg{
-  display:block;width:var(--bt-player-icon)!important;height:var(--bt-player-icon)!important;margin-inline:auto;
+  display:block;flex:none;width:auto!important;height:var(--bt-player-icon)!important;margin-inline:auto;
+  &:not([viewBox],[width]){width:var(--bt-player-icon)!important}
+}
+/* BPX also renders a selected format in the quality control. Keep the original
+   menu glyph sizes, including the smaller help icon beside each format. */
+html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-ctrl-quality{
+  & .bpx-player-vip-vision-result-svg:has(>svg[viewBox]),
+  & .bpx-player-vip-vision-dolby-icon{width:max-content!important;flex:none}
+  & :is(svg.bpx-player-vip-vision-result-svg,.bpx-player-vip-vision-result-svg>svg)[viewBox]{
+    width:auto!important;height:var(--bt-player-icon)!important;flex:none;
+  }
+  & .bpx-player-vip-vision-dolby-icon>svg{flex:none}
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn:not(.bpx-player-ctrl-time)>:first-child{white-space:nowrap}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom
@@ -293,20 +305,24 @@ html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) 
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom
   :is(.bpx-player-ctrl-quality-result,.bpx-player-ctrl-playbackrate-result,.bpx-player-ctrl-subtitle-result,.bpx-player-ctrl-eplist-result,.bpx-player-ctrl-viewpoint-text){
   font-size:13px!important;font-weight:500!important;line-height:22px!important;
+  text-shadow:0 1px 2px rgba(0,0,0,.8);
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn.bpx-player-ctrl-time{
-  width:var(--bt-player-time)!important;padding:0!important;font-size:13px!important;font-variant-numeric:tabular-nums;
+  min-width:var(--bt-player-time)!important;width:max-content!important;padding:0 9px!important;font-size:13px!important;font-variant-numeric:tabular-nums;
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-time-label{
-  left:0!important;right:0!important;width:100%!important;text-align:center!important;white-space:nowrap!important;
-  line-height:var(--bt-player-button)!important;
+  position:relative!important;inset:auto!important;width:auto!important;text-align:center!important;white-space:nowrap!important;
+  line-height:var(--bt-player-button)!important;text-shadow:0 1px 2px rgba(0,0,0,.8);
 }
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-time-seek{
   position:absolute!important;left:50%!important;top:50%!important;transform:translate(-50%,-50%)!important;max-width:calc(100% - 8px);text-align:center!important;
 }
-html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn:hover{background:rgba(255,255,255,.16)!important}
+/* Keep the time and transport controls legible on bright frames, including on hover. */
+html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom-left>.bpx-player-ctrl-btn:is(:hover,:focus-visible){background:rgba(0,0,0,.30)!important}
+html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom-right>.bpx-player-ctrl-btn:is(:hover,:focus-visible,.bpx-state-show){background:rgba(255,255,255,.16)!important}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-ctrl-btn:focus-visible{outline:2px solid white;outline-offset:-2px}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) :is(.bpx-player-progress-schedule-current,.bpx-player-progress-schedule){height:3px!important;border-radius:999px!important}
+html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-progress-schedule{box-shadow:0 1px 3px rgba(0,0,0,.45)}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-progress-schedule-current{background:#ff6b9b!important}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-mini-progress-tempo{background:#ff6b9b!important}
 html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-progress-area:hover :is(.bpx-player-progress-schedule-current,.bpx-player-progress-schedule){height:5px!important}
@@ -318,15 +334,51 @@ html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) 
 @container bt-player-controls (max-width:620px){
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom{--bt-player-button:32px;--bt-player-icon:19px;--bt-player-button-pad:4px;--bt-player-time:100px;padding-inline:6px!important}
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom-center:has(.bpx-player-dm-root){box-sizing:border-box;flex:1 0 100%!important}
-}
-@container bt-player-controls (max-width:520px){
-  /* BPX gives the whole entity display:none at small video sizes, even while controls are requested. */
+  /* BPX can hide the entire row even on a 562px player. Respect its auto-hide state. */
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"])[data-ctrl-hidden="false"] .bpx-player-control-entity{display:block!important}
-  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-ctrl-quality-menu-wrap{left:0!important;transform:none!important}
   /* Normal and wide mode menus are clipped to the picture. Keep the native list scrollable. */
   html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]):not([data-screen="web"],[data-screen="full"]) .bpx-player-control-wrap
     :is(.bpx-player-ctrl-quality-menu,.bpx-player-ctrl-playbackrate-menu,.bpx-player-ctrl-setting-menu,.bpx-player-ctrl-subtitle-menu){
-    max-height:max(80px,calc(56cqi - 66px));overflow-y:auto;overscroll-behavior:contain;
+    max-height:max(80px,calc(56.25cqi - 54px));align-items:safe flex-end!important;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  }
+}
+@container bt-player-controls (max-width:520px){
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-ctrl-quality-menu-wrap{left:0!important;transform:none!important}
+}
+@container bt-player-controls (max-width:420px){
+  /* Use the free end of the time row for a single format switch. This keeps
+     its label readable without pushing fullscreen onto a third row. */
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"])
+    .bpx-player-control-bottom:not(:has(.bpx-player-dm-root)){
+    &:has(.bpx-player-control-bottom-right>:is(.bpx-player-ctrl-dolby,.bpx-player-ctrl-flac)):not(:has(.bpx-player-ctrl-dolby):has(.bpx-player-ctrl-flac)){
+      & .bpx-player-control-bottom-left{max-width:calc(100% - 100px)}
+      & .bpx-player-control-bottom-right{flex:1 0 100%!important;justify-content:space-evenly}
+      & .bpx-player-control-bottom-right>:is(.bpx-player-ctrl-dolby,.bpx-player-ctrl-flac){
+        position:absolute!important;inset:auto 0 calc(100% + 4px) auto!important;
+        padding-inline:7px!important;background:var(--bt-player-control-bg)!important;
+      }
+    }
+  }
+  /* Only the wider second-level panels need to anchor to the row. Keep the
+     first menu over its trigger so the pointer can travel straight up. */
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom-right{
+    position:relative;
+    &>.bpx-player-ctrl-btn:has(.bui-panel-item-active :is(.bpx-player-ctrl-setting-menu-right,.bpx-player-ctrl-subtitle-menu-right)){
+      position:static!important;
+      & :is(.bpx-player-ctrl-setting-box,.bpx-player-ctrl-subtitle-box){left:auto!important;right:0!important}
+    }
+  }
+}
+@container bt-player-controls (max-width:370px){
+  /* Fit all nine standard actions, including subtitles and PiP, on the same row. */
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom .bpx-player-control-bottom-right{
+    --bt-player-button-pad:2px;flex:1 0 100%!important;justify-content:space-evenly;
+  }
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-control-bottom-right>.bpx-player-ctrl-btn:not(.bpx-player-ctrl-eplist){
+    min-width:clamp(28px,9.5cqi,32px)!important;
+  }
+  html:is(.bt-watch-decorated,.bt-native-adapted[data-bt-native-route$="-watch"]) .bpx-player-container:not([data-screen="mini"]) .bpx-player-ctrl-quality-result:not(:has(svg,img)){
+    max-width:clamp(44px,calc(100cqi - 252px),88px);overflow:hidden;white-space:nowrap;
   }
 }
 
@@ -611,8 +663,8 @@ html:is(.bilitube-watch-preflight,.bt-watch-decorated):not(.bt-watch-author-read
 html:is(.bilitube-watch-preflight,.bt-watch-decorated):not(.bt-watch-author-ready):not(.bt-watch-author-fallback) :is(.bt-native-watch-aside,.video-container-v1>.right-container,.video-page-container>.right-container)::before{content:"";position:absolute;inset:0 0 auto;height:304px;pointer-events:none;background:repeating-linear-gradient(to bottom,var(--bt-chip) 0 94px,transparent 94px 104px) left top/46% 100% no-repeat,repeating-linear-gradient(to bottom,transparent 0 8px,var(--bt-chip) 8px 20px,transparent 20px 30px,var(--bt-chip) 30px 42px,transparent 42px 104px) right top/51% 100% no-repeat;border-radius:8px}
 
 /* Composite a single snapshot fade; keep all live media and layout intact. */
-html.bt-theme-switching *{view-transition-name:none!important;transition-property:opacity,transform!important}
-html.bt-theme-switching :is(#bilitube-root,#bilitube-watch-layer,#bilitube-native-layer) *{animation-play-state:paused!important}
+html.bt-theme-switching :is(a,button,input,.bt-nav-item,.bt-thumb,.bt-dynamic-card,.bt-search-form,.bt-search-channel,.bt-search-suggestion){transition-property:opacity,transform!important}
+html.bt-theme-switching :is(.bt-skeleton,.bt-loading-state,.bt-spinner){animation-play-state:paused!important}
 html.bt-theme-reveal{view-transition-name:root!important}
 html.bt-theme-reveal::view-transition-group(root){animation:none}
 html.bt-theme-reveal::view-transition-old(root),html.bt-theme-reveal::view-transition-new(root){animation:none;mix-blend-mode:normal}
@@ -714,6 +766,75 @@ html[data-bt-theme="dark"],html.bt-glass-mode[data-bt-theme="dark"]{
 .bt-nav-item.is-active::before{display:none}
 .bt-sidebar .bt-nav-item.is-active{background:var(--bt-accent-soft)}
 .bt-sidebar .bt-nav-item.is-active>.bt-icon{color:var(--bt-accent-strong)}
+.bt-sidebar .bt-nav-item[aria-expanded="true"]{background:var(--bt-surface-hover)}
+.bt-sidebar .bt-nav-item[aria-expanded="true"]>.bt-icon{color:var(--bt-accent-strong)}
+
+/* The popover lives beside its trigger, including inside compact guides. */
+.bt-peek{
+  position:fixed;inset:auto;margin:0;padding:0;border:1px solid var(--bt-border);
+  border-radius:16px;box-shadow:var(--bt-shadow-hover);background:var(--bt-surface);
+  color:var(--bt-text-primary);font:400 14px/1.4 var(--bt-font);text-align:left;
+  overflow:hidden;pointer-events:auto;
+}
+.bt-peek:popover-open{display:flex;flex-direction:column}
+.bt-peek-head{display:flex;flex:none;align-items:center;justify-content:space-between;padding:10px 14px 6px 16px;gap:8px}
+.bt-peek-head strong{font-size:16px;line-height:24px;font-weight:600}
+.bt-peek .bt-peek-all{display:inline-flex;align-items:center;gap:2px;padding:5px 0;color:var(--bt-accent-strong);font-size:13px;font-weight:500;text-decoration:none}
+.bt-peek-all .bt-icon{width:15px;height:15px}
+.bt-peek-list{min-height:0;max-height:360px;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;scrollbar-width:thin;padding:0 6px 6px}
+.bt-peek .bt-peek-video{
+  display:grid;grid-template-columns:34% minmax(0,1fr);align-items:center;gap:12px;
+  padding:8px 9px;border-radius:10px;text-decoration:none;color:inherit;
+}
+.bt-peek-video:is(:hover,:focus-visible){background:var(--bt-surface-hover)}
+.bt-peek .bt-peek-video:focus-visible{outline-offset:-2px}
+.bt-peek-cover{position:relative;display:grid;place-items:center;aspect-ratio:16/9;overflow:hidden;border-radius:8px;background:var(--bt-chip);color:var(--bt-text-secondary)}
+.bt-peek-cover img{width:100%;height:100%;object-fit:cover}
+.bt-peek-time{position:absolute;right:4px;bottom:5px;border-radius:3px;background:rgb(0 0 0 / .78);color:white;padding:1px 4px;font:500 11px/15px var(--bt-font);font-variant-numeric:tabular-nums;white-space:nowrap}
+.bt-peek-progress{position:absolute;bottom:0;left:0;height:3px;background:var(--bt-accent)}
+.bt-peek-title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere;text-wrap:balance;font-weight:500;line-height:20px}
+.bt-peek-meta{display:flex;align-items:center;gap:6px;margin-top:4px;color:var(--bt-text-secondary);font-size:12px;line-height:17px}
+.bt-peek-author{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bt-peek-age{flex:none}
+.bt-peek-author+.bt-peek-age::before{content:"·";margin-right:6px}
+.bt-peek .bt-peek-status{display:block;margin:0 auto;padding:16px 6px;text-align:center;color:var(--bt-text-secondary);font:inherit}
+.bt-peek :is(a,button).bt-peek-status{border:0;background:none;cursor:pointer;text-decoration:none;color:var(--bt-accent-strong)}
+.bt-peek-status+button.bt-peek-status{padding-top:0}
+.bt-peek :is(.bt-peek-all,a.bt-peek-status,button.bt-peek-status):hover{text-decoration:underline}
+
+@media(prefers-reduced-motion:no-preference){
+  html.bt-depth-motion[data-bt-motion="full"] .bt-peek:popover-open{
+    transition:opacity .14s ease-out,transform .245s cubic-bezier(.18,.86,.28,1.06);
+  }
+  html.bt-depth-motion[data-bt-motion="full"] .bt-peek.is-stacked:popover-open,
+  html.bt-depth-motion[data-bt-motion="subtle"] .bt-peek:popover-open{transition:opacity .14s ease-out}
+  @starting-style{
+    html.bt-depth-motion:is([data-bt-motion="full"],[data-bt-motion="subtle"]) .bt-peek:popover-open{opacity:0}
+    html.bt-depth-motion[data-bt-motion="full"] .bt-peek:not(.is-stacked):popover-open{
+      transform:perspective(960px) translateX(-8px) rotateY(9deg) scale(.984);
+    }
+  }
+  /* Leave enough time to cross the gap before the panel starts folding away. */
+  html.bt-depth-motion:is([data-bt-motion="full"],[data-bt-motion="subtle"]) .bt-peek.is-leaving:popover-open{
+    opacity:0;transition-delay:.13s;transition-duration:.09s!important;transition-timing-function:ease-in;
+  }
+  html.bt-depth-motion[data-bt-motion="full"] .bt-peek.is-leaving:not(.is-stacked):popover-open{
+    transform:perspective(960px) translateX(-5px) rotateY(5deg) scale(.99);
+  }
+  html.bt-depth-motion[data-bt-motion="full"] .bt-main :is(.bt-thumb-link,.bt-search-thumb)>.bt-thumb{
+    transition:transform .32s cubic-bezier(.18,.9,.25,1.12);
+  }
+  html.bt-depth-motion[data-bt-motion="full"] .bt-main .bt-thumb.bt-preview-active{transition:none}
+  html.bt-depth-motion[data-bt-motion="full"] .bt-main :is(.bt-thumb-link,.bt-search-thumb):hover>.bt-thumb.is-tilting:not(.bt-preview-active){
+    transform:perspective(900px) translateY(-1px) translateZ(4px) var(--bt-tilt);
+    transition:transform .14s var(--bt-ease);
+  }
+  html.bt-depth-motion[data-bt-motion="full"] .bt-main :is(.bt-thumb-link,.bt-search-thumb):hover:active>.bt-thumb.is-tilting:not(.bt-preview-active){
+    transform:perspective(900px) translateY(1px) translateZ(-7px) rotateX(0deg) rotateY(0deg);
+    transition-duration:.075s;
+  }
+}
+.bt-search-thumb{display:block}
 .bt-main{--bt-feed-gutter:clamp(12px,2vw,32px);max-width:1800px;padding:16px var(--bt-feed-gutter) 56px;container:bt-feed / inline-size}
 
 .bt-root:is([data-route="home"],[data-route^="search-"]){
@@ -1030,6 +1151,24 @@ html.bilitube-watch-preflight:not(.bt-player-wide):not(.bt-player-mini):not(.bt-
 html.bt-watch-decorated:not(.bt-player-wide):not(.bt-player-mini):not(.bt-player-web-fullscreen):not(.bt-player-browser-fullscreen) .bt-native-watch-player-host:has(.bpx-player-sending-bar){box-sizing:content-box!important;padding-bottom:var(--bt-watch-sending-height)!important;background:var(--bt-bg)!important}
 html.bilitube-watch-preflight:not(.bt-player-wide):not(.bt-player-mini):not(.bt-player-web-fullscreen):not(.bt-player-browser-fullscreen) :where(#playerWrap,#bilibili-player-wrap,.video-player-container,.player-wrap):has(.bpx-player-sending-bar)>:is(#bilibili-player,#bilibiliPlayer,.bilibili-player,.bpx-player-container),
 html.bt-watch-decorated:not(.bt-player-wide):not(.bt-player-mini):not(.bt-player-web-fullscreen):not(.bt-player-browser-fullscreen) .bt-native-watch-player-host:has(.bpx-player-sending-bar)>:is(#bilibili-player,#bilibiliPlayer,.bilibili-player,.bpx-player-container){height:calc(100% + var(--bt-watch-sending-height))!important;aspect-ratio:auto!important}
+/* The site's bar can be 46px. Match its slot so expanding it cannot resize the picture. */
+html.bt-watch-decorated.bt-watch-danmaku-open:not(.bt-player-wide,.bt-player-mini,.bt-player-web-fullscreen,.bt-player-browser-fullscreen)
+  .bt-native-watch-player-host .bpx-player-container:not([data-screen="wide"],[data-screen="mini"],[data-screen="web"],[data-screen="full"],:fullscreen)
+  .bpx-player-sending-area:has(.bpx-player-sending-bar){
+  flex:0 0 var(--bt-watch-sending-height)!important;height:var(--bt-watch-sending-height)!important;
+  & .bpx-player-sending-bar{box-sizing:border-box;height:100%!important;background:var(--bt-bg)!important}
+}
+@media(max-width:480px){
+  /* Prioritize the native composer when the viewer count crowds out the input. */
+  html.bt-watch-decorated .bpx-player-container:not([data-screen="mini"]) .bpx-player-sending-area .bpx-player-sending-bar{
+    padding-inline:4px!important;
+    &>.bpx-player-video-info{display:none!important}
+    &>.bpx-player-dm-root{margin-inline:0!important}
+  }
+}
+@media(max-width:400px){
+  html.bt-watch-decorated .bpx-player-container:not([data-screen="mini"]) .bpx-player-sending-area .bpx-player-video-inputbar .bpx-player-dm-hint{display:none!important}
+}
 html:is(.bilitube-watch-preflight,.bt-watch-decorated):not(.bt-watch-danmaku-open,.bt-player-wide,.bt-player-mini,.bt-player-web-fullscreen,.bt-player-browser-fullscreen)
   :is(.bt-native-watch-player-host,#playerWrap,#bilibili-player-wrap,.video-player-container,.player-wrap)
   .bpx-player-container:not([data-screen="wide"],[data-screen="mini"],[data-screen="web"],[data-screen="full"],:fullscreen)
@@ -1178,6 +1317,11 @@ html.bt-native-adapted.bt-history-view-chosen[data-bt-native-route="history"] .h
 .bt-player-ambient-active>.bt-player-ambient{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:0}
 .bt-player-ambient-active>.bpx-player-video-wrap{position:relative;z-index:1;background:transparent}
 .bt-player-ambient-active>.bpx-player-video-wrap video{background:transparent!important}
+
+/* Keep the WebGPU VFI surface aligned over the video picture and strictly below danmaku and controls. */
+:where(.bpx-player-video-wrap:has(>.bt-player-vfi,>.bt-player-vfi-hud)){position:relative}
+.bt-player-vfi{position:absolute;pointer-events:none;z-index:2;display:none;background:transparent}
+.bt-player-vfi-hud{position:absolute;top:12px;left:12px;z-index:3;pointer-events:none;padding:4px 9px;border-radius:999px;background:rgba(15,18,24,.72);color:#f3f6fa;font:500 11px/1.3 var(--bt-font);letter-spacing:.01em;backdrop-filter:blur(6px);border:1px solid rgba(255,255,255,.14);white-space:nowrap}
 
 /* Space follows the YouTube channel hierarchy while keeping the native profile data. */
 .bt-channel-stats{display:flex;flex-wrap:wrap;align-items:baseline;gap:8px 20px;margin-top:10px}

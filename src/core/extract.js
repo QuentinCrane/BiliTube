@@ -174,5 +174,29 @@
     const mid = link && String(link.href).match(/space\.bilibili\.com\/(\d+)/);
     return { mid: mid ? mid[1] : '', name: avatar && (avatar.alt || avatar.title) || '', face: imageSource(avatar) };
   }
-  return { extractSearchCards, extractCategories, extractWatch, findPlayer, extractCurrentUser };
+  // The native homepage often starts the 16:9 AVIFs before our first feed
+  // arrives. Match only the same CDN image and crop, never an arbitrary src.
+  function reuseHomeCovers(items, doc = document) {
+    const app = doc.getElementById('app');
+    if (!app || !items.length) return;
+    const wanted = new Map();
+    for (const item of items) {
+      const src = item.thumbnail;
+      if (/^https:\/\/i\d+\.hdslb\.com\/bfs\/[^@?#\s]+$/i.test(src)) wanted.set(src,item);
+    }
+    if (!wanted.size) return;
+    for (const img of app.querySelectorAll('img')) {
+      const src = img.currentSrc;
+      if (!src || img.complete && !img.naturalWidth) continue;
+      const [base, suffix] = src.split('@');
+      const item = wanted.get(base);
+      if (!item || !suffix || src !== base+'@'+suffix) continue;
+      const match = /^(\d+)w_(\d+)h_1c(?:_!web-home-common-cover)?\.(?:avif|webp|jpg)$/i.exec(suffix);
+      if (!match || +match[1] < 480 || +match[1] > 1280 || Math.abs(+match[1]*9/16 - +match[2]) > 1) continue;
+      item.nativeCover = src;
+      wanted.delete(base);
+      if (!wanted.size) break;
+    }
+  }
+  return { extractSearchCards, extractCategories, extractWatch, findPlayer, extractCurrentUser, reuseHomeCovers };
 });

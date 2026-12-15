@@ -36,7 +36,10 @@ test('history management remains Bilibili-native without duplicate write APIs', 
   const bg = read('src/background.js');
   const css = read('src/styles/core.css');
   assert.doesNotMatch(ui, /clearHistory|toggleHistoryPause|function renderHistory/);
-  assert.doesNotMatch(bg, /history-status|history-clear|history-toggle|history\/cursor/);
+  assert.doesNotMatch(bg, /history-status|history-clear|history-toggle|history\/(?:delete|clear|shadow|report)/);
+  const reads=bg.split('\n').filter(line=>line.includes('history/cursor'));
+  assert.equal(reads.length,1);
+  assert.match(reads[0], /type === 'sidebar-history'\) return json\('/);
   assert.match(css, /data-bt-native-route="history"/);
 });
 

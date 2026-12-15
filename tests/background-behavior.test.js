@@ -52,6 +52,7 @@ function createHarness(mockFetch) {
   const storageWrites = [];
   let listener = null;
   const sandbox = {
+    BiliTubeWbi:require('../src/core/wbi'),
     URL,
     URLSearchParams,
     Promise,
@@ -122,6 +123,24 @@ test('history replacement request is retired in favor of native history', async 
   const result=await h.request('history',{max:123,business:'archive',viewAt:456});
   assert.equal(result.data,null);
   assert.equal(h.urls.length,0);
+});
+
+test('sidebar preview accepts only fixed first-page reads and never saves account data',async()=>{
+  const h=createHarness(async (_url,options)=>{
+    assert.equal(options.method || 'GET','GET');
+    assert.equal(options.credentials,'include');
+    assert.equal(options.cache,'no-store');
+    return {ok:true,json:async()=>({code:0,data:{list:[]}})};
+  });
+  for(const kind of ['sidebar-history','sidebar-dynamic']){
+    const response=await h.request(kind,{max:42,type:'article',offset:'older',ps:100});
+    assert.equal(response.ok,true);
+  }
+  assert.deepEqual(h.urls,[
+    'https://api.bilibili.com/x/web-interface/history/cursor?type=archive&ps=20',
+    'https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=video',
+  ]);
+  assert.deepEqual(h.storageWrites,[]);
 });
 
 test('watch-later mutations and page-origin fallback invalidate cached lists', async () => {
@@ -238,6 +257,19 @@ test('Watch Later and follow writes give fetch an abort deadline', async () => {
   const follow = await h.request('space-follow', {mid:7, csrf:'fixture', following:false});
   assert.equal(later.data?.code, 0);
   assert.equal(follow.data?.code, 0);
+});
+
+test('guest pagination reuses signing keys without caching a signed-out profile', async () => {
+  const nav={code:-101,data:{isLogin:false,wbi_img:{
+    img_url:'https://i0.hdslb.com/bfs/wbi/12345678901234567890123456789012.png',
+    sub_url:'https://i0.hdslb.com/bfs/wbi/22345678901234567890123456789012.png',
+  }}};
+  const h=createHarness(async url=>({ok:true,json:async()=>url.endsWith('/nav')?nav:{code:0,data:{item:[]}}}));
+  await h.request('account');
+  await h.request('home',{page:2});
+  assert.deepEqual(h.urls.map(url=>new URL(url).pathname),['/x/web-interface/nav','/x/web-interface/wbi/index/top/feed/rcmd']);
+  await h.request('account');
+  assert.equal(h.urls.filter(url=>url.endsWith('/nav')).length,2);
 });
 
 test('home page two generates a distinct fresh_idx request', async () => {

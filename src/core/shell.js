@@ -10,7 +10,7 @@
     // still renders identical DOM, it just skips the transition polish.
     const motion = options.motion || null;
     let root = null, outlet = null, callbacks = null, chromeData = {}, previousRoute = null, previousPayload = null, transitionTimer = null, drawer = null;
-    let homeResizeObserver = null, homeLayoutFrame = null;
+    let homeResizeObserver = null, homeLayoutFrame = null, unbindDepth = null;
     let compactGuide = null;
     const onGuideWidthChange = event => { if (!event.matches) drawer?.close(); };
     const reducedMotion = () => Boolean(doc.defaultView && doc.defaultView.matchMedia && doc.defaultView.matchMedia('(prefers-reduced-motion: reduce)').matches);
@@ -28,8 +28,11 @@
       if(payload.route!=='home'||!payload.shelves?.length||!payload.videos?.length){stopHomeLayout();return;}
       const view=doc.defaultView;
       if(homeResizeObserver||typeof view?.ResizeObserver!=='function')return;
+      let lastWidth=0;
       homeResizeObserver=new view.ResizeObserver(([entry])=>{
-        if(!entry.contentRect.width||homeLayoutFrame!==null)return;
+        if(!entry.contentRect.width||entry.contentRect.width===lastWidth)return;
+        lastWidth=entry.contentRect.width;
+        if(homeLayoutFrame!==null)return;
         homeLayoutFrame=view.requestAnimationFrame(()=>{
           homeLayoutFrame=null;
           const grid=outlet.querySelector('.bt-home-grid');
@@ -49,7 +52,9 @@
       compactGuide = doc.defaultView?.matchMedia?.('(max-width:1120px)') || null;
       compactGuide?.addEventListener?.('change', onGuideWidthChange);
       root = UI.e('div','bt-root');root.id='bilitube-root';root.dataset.btTheme='light';
-      const header=UI.createTopbar(data,nextCallbacks);const body=UI.e('div','bt-body');const sidebar=UI.createSidebar(data,nextCallbacks);outlet=UI.e('main','bt-main');outlet.id='bilitube-outlet';body.append(sidebar,outlet);root.append(header,body);doc.body.append(root);return root;
+      const header=UI.createTopbar(data,nextCallbacks);const body=UI.e('div','bt-body');const sidebar=UI.createSidebar(data,nextCallbacks);outlet=UI.e('main','bt-main');outlet.id='bilitube-outlet';
+      unbindDepth=motion?.bindDepth?.(outlet);
+      body.append(sidebar,outlet);root.append(header,body);doc.body.append(root);return root;
     }
     function render(route,data={}) {
       if (!root) ensure(data,callbacks||{});
@@ -67,12 +72,14 @@
       }
       if(Reconcile&&previousRoute===route&&previousPayload&&(previousPayload.renderKey||previousPayload.href)===(payload.renderKey||payload.href)&&previousPayload.mid===payload.mid){
         // Keyed reconcile: measure visible cards, apply, then invert-and-play.
-        const frame=motion&&payload.homeColumns===previousPayload.homeColumns?motion.measure(outlet):null;
+        const articles=outlet.querySelectorAll('article');
+        const frame=motion&&payload.homeColumns===previousPayload.homeColumns?motion.measure(outlet,articles):null;
         const hooks=frame&&motion?{beforeApply:()=>motion.prepare(),afterApply:()=>motion.play(frame)}:null;
         const fresh=UI.e('main','bt-main');
-        const staging={...callbacks,staging:true,reuseCard:Reconcile.createReuse(outlet),bindPreview:(card,item,host)=>{card.__btPendingPreview={item,host};}};
+        const reuse=Reconcile.createReuse(articles);
+        const staging={...callbacks,staging:true,reuseCard:reuse.take,bindPreview:(card,item,host)=>{card.__btPendingPreview={item,host};}};
         renderContent(fresh,route,payload,staging);
-        Reconcile.update(outlet,fresh,callbacks||{},hooks);
+        Reconcile.update(outlet,fresh,callbacks||{},hooks,reuse);
         if(UI.updateFeedStatus)UI.updateFeedStatus(outlet,payload,callbacks);
         previousPayload=payload;return;
       }
@@ -133,6 +140,7 @@
     function setLoading(){if(previousPayload)previousPayload.loading=true;if(outlet)outlet.setAttribute('aria-busy','true');const target=outlet&&outlet.querySelector('[data-bt-feed]');if(target&&UI.setFeedStatus)UI.setFeedStatus(target,true,true);}
     function destroy(){
       stopHomeLayout();
+      unbindDepth?.();unbindDepth=null;
       compactGuide?.removeEventListener?.('change', onGuideWidthChange);
       compactGuide = null;
       if(transitionTimer){clearTimeout(transitionTimer);transitionTimer=null;}

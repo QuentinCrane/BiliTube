@@ -5,24 +5,27 @@
 })(typeof globalThis!=='undefined'?globalThis:this,function createReconcile(){
   // Staging must never detach live media. Represent unchanged cards with small
   // placeholders and resolve them only when reconciling the connected tree.
-  function createReuse(target){
-    // Nested maps instead of a concatenated string key: class names may
-    // contain spaces and signatures may contain any printable character.
-    const cards=new Map();
-    for(const node of target.querySelectorAll('article')){
-      if(!node.__btCardKey||!node.__btCardSignature)continue;
-      let byKey=cards.get(node.className);
-      if(!byKey){byKey=new Map();cards.set(node.className,byKey);}
-      let bySignature=byKey.get(node.__btCardKey);
-      if(!bySignature){bySignature=new Map();byKey.set(node.__btCardKey,bySignature);}
-      let entry=bySignature.get(node.__btCardSignature);
-      if(!entry){entry={nodes:[],index:0};bySignature.set(node.__btCardSignature,entry);}
-      entry.nodes.push(node);
+  function createReuse(articles){
+    // The shelf and grid can show the same video. Reserve exact matches
+    // during staging so a changed copy never steals another copy's media.
+    const pool=new Map(),reserved=new Set();
+    for(const node of articles){
+      const key=node.__btCardKey;
+      if(!key)continue;
+      const copies=pool.get(key);
+      if(copies)copies.push(node);
+      else pool.set(key,[node]);
     }
-    return (className,key,signature)=>{
-      const entry=cards.get(className)&&cards.get(className).get(key)&&cards.get(className).get(key).get(signature);
-      return entry&&entry.nodes[entry.index++];
-    };
+    function take(className,key,signature){
+      const copies=pool.get(key);
+      if(!copies)return;
+      for(const node of copies){
+        if(node.className!==className||node.__btCardSignature!==signature||reserved.has(node))continue;
+        reserved.add(node);
+        return node;
+      }
+    }
+    return {take,pool,reserved};
   }
   // Render new metadata offscreen, then update the connected tree. Keyed cards
   // and their media stay connected, including when home shelves arrive later.
@@ -30,14 +33,9 @@
   // layer can measure and transition around it without re-implementing the diff.
   // Deferred thumbnail sources and pending preview binds are collected while
   // diffing instead of re-scanning the connected tree afterwards.
-  function update(target, fresh, callbacks={}, hooks={}){
-    const pool=new Map(),used=new Set(),removals=[];
-    const reserved=new Set(Array.from(fresh.querySelectorAll('article'),node=>node.__btReuseCard).filter(Boolean));
-    for(const node of target.querySelectorAll('article')){
-      if(!node.__btCardKey)continue;
-      if(!pool.has(node.__btCardKey))pool.set(node.__btCardKey,[]);
-      pool.get(node.__btCardKey).push(node);
-    }
+  function update(target, fresh, callbacks={}, hooks={}, reuse=createReuse(target.querySelectorAll('article'))){
+    const {pool,reserved}=reuse;
+    const used=new Set(),removals=[];
     const deferredImgs=new Set(),pendingPreviews=new Set();
     function track(node){
       if(node.__btDeferredSrc&&node.tagName==='IMG')deferredImgs.add(node);

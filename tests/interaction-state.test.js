@@ -224,8 +224,9 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
     BiliTubeNativeVisibility:{createGuard:() => ({hide:noOp,restore:noOp})},
     BiliTubeNativeAdapter:{createAdapter:() => ({mount:noOp,restore:noOp,updateTheme:noOp,updateChrome:noOp})},
     BiliTubeWatch:{createDecorator:() => ({mount:() => {watchCalls.mount++;},updateContext:() => {watchCalls.updateContext++;},updateChrome:() => {watchCalls.updateChrome++;},updateRecommendationPreference:() => {watchCalls.updateRecommendationPreference++;},destroy:() => {watchCalls.destroy++;},updateTheme:noOp})},
-    BiliTubeExtract:{extractCurrentUser:() => null,extractSearchCards:() => fallback,extractWatch:() => ({})},
+    BiliTubeExtract:{extractCurrentUser:() => null,extractSearchCards:() => fallback,extractWatch:() => ({}),reuseHomeCovers:require('../src/core/extract').reuseHomeCovers},
     BiliTubePreview:{createController:() => ({destroy:noOp})},
+    BiliTubeSidebarPreview:{createController:(_doc,load)=>({load,close:noOp})},
     BiliTubeMotion:{createController:() => ({allowed:() => false,cancel:noOp,prepare:noOp,measure:() => null,play:() => 0,enterNew:() => 0,snapshotCards:() => new Set()})},
     BiliTubeShell:{createController:() => shell},
   });
@@ -239,14 +240,26 @@ function appHarness(url,fallback=[],initialSettings={},beforeBody=false,observeB
   return {
     renders,pending,settingWrites,bridgePosts,watchCalls,documentAttributes,documentClasses,documentData,
     act(name,...args){return callbacks[name](...args);},
+    peek:kind=>callbacks.sidebarPreview.load(kind),
+    flushTimers(delay){for(const [id,timer] of [...timers])if(timer.delay===delay){timers.delete(id);timer.fn();}},
+    trackFrames(){
+      const frames=new Map();
+      context.requestAnimationFrame=fn=>{frames.set(++timerId,fn);return timerId;};
+      context.cancelAnimationFrame=id=>frames.delete(id);
+      return frames;
+    },
     settingsReads:() => settingsReads,
     latest:() => renders.at(-1),
     latestChrome:() => chromeUpdates.at(-1),
-    observePagination(feed){
+    scrollTo(y){context.scrollY=y;events.get('scroll')?.();},
+    observePagination(feed,{saveData=false}={}){
       const observers=[];
+      context.innerHeight=900;
+      context.scrollY=0;
+      context.navigator={connection:{saveData}};
       paginationTarget={isConnected:true,dataset:{btFeed:feed}};
       context.IntersectionObserver=class {
-        constructor(callback){this.callback=callback;observers.push(this);}
+        constructor(callback,options){this.callback=callback;this.margin=options.rootMargin;observers.push(this);}
         observe(){}
         disconnect(){this.disconnected=true;}
         intersect(){this.callback([{target:paginationTarget,isIntersecting:true}]);}
@@ -673,6 +686,63 @@ test('user-search pagination also switches to an actionable manual button at the
   assert.equal(selected,'search');
 });
 
+test('sidebar reads are lazy, shared within the tab and discarded on expiry, logout and disable',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const reads=()=>h.pending.filter(item=>item.type.startsWith('sidebar-'));
+  assert.equal(reads().length,0);
+  const first=h.peek('history');
+  assert.equal(h.peek('history'),first);
+  assert.equal(reads().length,1);
+  await h.reply('sidebar-history',{}, {code:0,data:{list:[{title:'Video',history:{business:'archive',bvid:'BVfoo'}}]}});
+  assert.equal((await first).videos[0].title,'Video');
+  assert.equal(h.peek('history'),first);
+  h.flushTimers(10000);
+  const late=h.peek('history');
+  assert.notEqual(late,first);
+  await h.changeSettings({sidebarHistoryPreview:false});
+  assert.equal(reads()[0].aborted,true);
+  assert.equal(h.peek('history'),null);
+  await h.reply('sidebar-history',{}, {code:0,data:{list:[]}});
+  assert.equal(await late,null);
+  const pending=h.peek('dynamic');
+  h.setSession('changed');
+  await h.reply('sidebar-dynamic',{}, {code:0,data:{items:[]}});
+  assert.equal(await pending,null);
+  assert.ok(!h.bridgePosts.some(post=>post.type.startsWith('sidebar-')));
+  assert.equal(h.settingWrites.length,0);
+});
+
+test('sidebar errors can be retried and route changes cancel the pending read',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const error=h.peek('dynamic');
+  await h.reply('sidebar-dynamic',{}, {code:-101});
+  assert.equal((await error).code,-101);
+  const retry=h.peek('dynamic');
+  assert.notEqual(error,retry);
+  await h.navigate('https://www.bilibili.com/history');
+  assert.equal(h.pending.find(item=>item.type==='sidebar-dynamic').aborted,true);
+  await h.reply('sidebar-dynamic',{}, {code:0,data:{items:[]}});
+  assert.equal(await retry,null);
+});
+
+test('fast list updates use a cancellable frame and can return to the timer interval',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const frames=h.trackFrames();
+  await h.reply('home',{}, {code:0,data:{item:[]}});
+  const count=h.renders.length;
+  await h.reply('home-sections',{}, {},{flushRender:false});
+  assert.equal(frames.size,1);
+  assert.equal(h.renders.length,count);
+  await h.navigate('https://www.bilibili.com/?x=2');
+  assert.equal(frames.size,0);
+  await h.changeSettings({fastFeedUpdates:false});
+  await h.reply('home-sections',{}, {},{flushRender:false});
+  assert.equal(frames.size,0);
+  const previous=h.renders.length;
+  h.flushTimers(60);
+  assert.equal(h.renders.length,previous+1);
+});
+
 test('theme and sidebar-only storage changes do not rebuild the feed', async () => {
   const h=appHarness('https://search.bilibili.com/video?keyword=demo');await h.reply('search',{},search('Stable'));
   const count=h.renders.length;
@@ -816,6 +886,55 @@ test('refresh preserves results, rejects an older page and restarts pagination a
   assert.equal(h.latest().refreshStatus,'updated');assert.equal(h.latest().refreshing,false);
   assert.equal(h.latest().results[0].title,'New');
   h.act('loadMore','search');assert.ok(h.pending.some(item=>item.type==='search'&&item.params.page===2));
+});
+
+test('home expands pagination only after downward scrolling and starts at most three unique covers early',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const observers=h.observePagination('home');
+  const home=(...ids)=>({code:0,data:{item:ids.map(id=>({bvid:'BV'+id,title:'Video '+id}))}});
+  await h.reply('home',{page:1},home(1,2));
+  assert.equal(observers.at(-1).margin,'900px 0px');
+  h.scrollTo(130);
+  assert.equal(observers.at(-1).margin,'1800px 0px');
+  observers.at(-1).intersect();
+  observers.at(-1).intersect();
+  assert.equal(h.pending.filter(r=>r.type==='home'&&r.params.page===2).length,1);
+  await h.reply('home',{page:2},home(2,3,4,5,6));
+  assert.deepEqual(Array.from(h.latest().videos.filter(v=>v.imagePriority==='ahead'),v=>v.bvid),['BV3','BV4','BV5']);
+  assert.equal(observers.at(-1).margin,'900px 0px');
+  h.scrollTo(100);
+  assert.equal(observers.at(-1).margin,'900px 0px');
+  h.scrollTo(500);
+  assert.equal(observers.at(-1).margin,'1800px 0px');
+  await h.changeSettings({homeEarlyPagination:false});
+  assert.equal(observers.at(-1).margin,'900px 0px');
+  h.scrollTo(1000);
+  assert.equal(observers.at(-1).margin,'900px 0px');
+});
+
+test('data saver retains the usual home pagination distance and lazy loading',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const observers=h.observePagination('home',{saveData:true});
+  await h.reply('home',{page:1},{code:0,data:{item:[{bvid:'BV1',title:'First'}]}});
+  h.scrollTo(300);
+  assert.equal(observers.at(-1).margin,'900px 0px');
+  observers.at(-1).intersect();
+  await h.reply('home',{page:2},{code:0,data:{item:[{bvid:'BV2',title:'Second'}]}});
+  assert.equal(h.latest().videos[1].imagePriority,undefined);
+});
+
+test('a slow optional shelf cannot block scrolling after refreshing the main home feed',async()=>{
+  const h=appHarness('https://www.bilibili.com/');
+  const observers=h.observePagination('home');
+  const home={code:0,data:{item:[{bvid:'BVfirst',title:'First'}]}};
+  await h.reply('home',{page:1},home);
+  h.act('refreshCurrent');
+  h.act('loadMore','home');
+  assert.equal(h.pending.some(r=>r.type==='home'&&r.params.page===2),false);
+  await h.reply('home',{page:1,forceFresh:true},home);
+  assert.ok(h.pending.some(r=>r.type==='home-sections'&&r.params.forceFresh));
+  observers.at(-1).intersect();
+  assert.ok(h.pending.some(r=>r.type==='home'&&r.params.page===2));
 });
 
 test('a callback queued by a previous observer does not paginate refreshed content', async () => {

@@ -103,6 +103,33 @@ test('measurement skips cards known to be outside the preview observer margin', 
   assert.deepEqual(frame.cards.map(entry => entry.node.__btCardKey),['BVvisible']);
 });
 
+test('reconcile reuses the live card snapshot and limits layout reads even without a preview observer', () => {
+  const h=harness();
+  let reads=0;
+  const cards=Array.from({length:500},(_,i)=>{
+    const card=new h.Node('BV'+i,{left:10,top:i*180});
+    const measure=card.getBoundingClientRect.bind(card);
+    card.getBoundingClientRect=()=>{reads++;return measure();};
+    return card;
+  });
+  const frame=h.controller.measure({querySelectorAll(){assert.fail('should reuse the snapshot');}},cards);
+  assert.equal(frame.cards.length,5);
+  assert.ok(reads<=Motion.LIMITS.maxGeometryReads);
+  reads=0;
+  assert.equal(h.controller.enterNew(cards.slice(100)),0);
+  assert.ok(reads<=Motion.LIMITS.maxGeometryReads);
+});
+
+test('all visible positions are read before the first animation starts',()=>{
+  const h=harness();
+  const cards=[new h.Node('A',{top:10,left:10}),new h.Node('B',{top:200,left:10})];
+  const frame=h.controller.measure(h.container(cards));
+  cards.forEach(card=>{card.rect.left=120;});
+  const second=cards[1].getBoundingClientRect.bind(cards[1]);
+  cards[1].getBoundingClientRect=()=>{assert.equal(h.created.length,0);return second();};
+  assert.equal(h.controller.play(frame),2);
+});
+
 test('measurement is skipped for closed motion, reduced motion, previews and theme reveal', () => {
   for (const [option, value] of [['motion', 'none'], ['reduced', true], ['previewActive', true], ['themeReveal', true], ['hidden', true]]) {
     const h = harness({ [option]: value });
@@ -225,7 +252,7 @@ test('the shell brackets a same-route reconcile with one measured motion frame',
     appendFeed: () => appended,
   };
   const Reconcile = {
-    createReuse: () => null,
+    createReuse: () => ({}),
     update: (target, fresh, callbacks, hooks) => {
       calls.push('update');
       hooks.beforeApply();
@@ -266,7 +293,7 @@ test('motion.js is injected before shell.js and both share the same contract', (
 
   const shell = read('src/core/shell.js');
   assert.match(shell, /options\.motion/);
-  assert.match(shell, /motion\.measure\(outlet\)/);
+  assert.match(shell, /motion\.measure\(outlet,articles\)/);
   assert.match(shell, /afterApply:\s*\(\)\s*=>\s*motion\.play\(frame\)/);
   assert.match(shell, /motion\.enterNew\(appended\)/);
   assert.match(shell, /is-route-entering/);

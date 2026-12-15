@@ -167,6 +167,69 @@ def assert_control_backgrounds(page):
         assert page.locator(selector).first.evaluate("el=>getComputedStyle(el).backgroundColor!=='rgba(0, 0, 0, 0)'")
 
 
+def assert_format_controls(page):
+    """BPX attaches format buttons after media metadata arrives. Test the SVG slot, not the artwork."""
+    player = page.locator('.bpx-player-container').first
+    right = player.locator('.bpx-player-control-bottom-right')
+    right.evaluate("""el=>{
+        el.insertAdjacentHTML('afterbegin', '<div class="bpx-player-ctrl-btn bpx-player-ctrl-dolby" role="button" tabindex="0">'
+            + '<div class="bpx-player-ctrl-btn-icon"><span class="bpx-common-svg-icon">'
+            + '<svg viewBox="0 0 60 23"><rect width="100%" height="100%" rx="4" fill="white"/></svg></span></div></div>');
+        window.formatSwitch = el.firstElementChild;
+        window.formatClicks = 0;
+        formatSwitch.addEventListener('click',()=>formatClicks++);
+    }""")
+    for name, intrinsic in [('dolby', 60), ('flac', 99), ('flac-international', 70)]:
+        page.evaluate("""([name,width])=>{
+            formatSwitch.className='bpx-player-ctrl-btn bpx-player-ctrl-'+name;
+            if(name==='flac-international')formatSwitch.classList.add('bpx-player-ctrl-flac');
+            formatSwitch.querySelector('svg').setAttribute('viewBox','0 0 '+width+' 23');
+        }""", [name, intrinsic])
+        switch = right.locator('.bpx-player-ctrl-' + name)
+        for screen, width in [('normal', 850), ('wide', 880), ('web', 880), ('full', 880), ('normal', 560), ('normal', 366), ('normal', 296)]:
+            player.evaluate("""(el,[mode,w])=>{
+                el.dataset.screen=mode;
+                el.style.width=w+'px';
+                el.style.height=w*9/16+'px';
+                el.querySelector('.bpx-player-control-entity').style.display='';
+            }""", [screen, width])
+            badge = switch.locator('svg').bounding_box()
+            hit = switch.bounding_box()
+            edge = 19 if width <= 620 else 23
+            assert badge['height'] == edge and abs(badge['width'] - intrinsic * edge / 23) < .1, (name, width, badge)
+            assert hit['width'] >= badge['width'] and hit['height'] >= 32, (name, hit, badge)
+            assert_icon_alignment(page)
+            if width <= 366:
+                time = player.locator('.bpx-player-ctrl-time').bounding_box()
+                assert time['x'] + time['width'] <= hit['x'] and hit['y'] == time['y'], (name, time, hit)
+                assert right.bounding_box()['height'] == 32
+        switch.click()
+        player.locator('.bpx-player-ctrl-full').click(trial=True)
+    assert page.evaluate('formatSwitch.isConnected && formatClicks===3')
+    page.evaluate("formatSwitch.style.display='none'")
+    expect(right.locator('.bpx-player-ctrl-flac')).to_be_hidden()
+
+    # The selected quality and its dropdown use different BPX slots. The
+    # dropdown's Dolby Vision label must not inherit the button icon size.
+    quality = right.locator('.bpx-player-ctrl-quality')
+    quality.evaluate("""el=>{
+        el.classList.add('bpx-player-vip-vision-panel','is-open');
+        el.querySelector('.bpx-player-ctrl-quality-result').innerHTML =
+            '<span class="bpx-player-vip-vision-result-svg" style="display:inline-flex;width:40px;height:22px">'
+            + '<svg viewBox="0 0 79 16" style="width:100%;height:100%"></svg></span>';
+        el.querySelector('.bpx-player-ctrl-quality-menu').innerHTML =
+            '<span class="bpx-common-svg-icon bpx-player-vip-vision-dolby-icon" style="display:inline-flex;width:68px">'
+            + '<svg width="79" height="16" viewBox="0 0 79 16"></svg></span>';
+    }""")
+    for width in (366, 850):
+        player.evaluate('(el,w)=>el.style.width=w+"px"', width)
+        selected = quality.locator('.bpx-player-vip-vision-result-svg svg').bounding_box()
+        menu = quality.locator('.bpx-player-vip-vision-dolby-icon svg').bounding_box()
+        assert abs(selected['width'] / selected['height'] - 79 / 16) < .01, selected
+        assert quality.bounding_box()['width'] >= selected['width']
+        assert (menu['width'], menu['height']) == (79, 16), menu
+
+
 def offline(playwright, checks):
     css = (ROOT / 'src/styles/core.css').read_text(encoding='utf-8')
     browser = playwright.chromium.launch(executable_path=BROWSER, headless=True)
@@ -269,6 +332,36 @@ def offline(playwright, checks):
     player.evaluate("el=>{el.dataset.ctrlHidden='true'}")
     expect(right).to_be_hidden()
     checks.append('Desktop and compact controls, native menus and modes keep local button backgrounds with a clear bottom mask')
+
+    # The site can hide the whole row at widths just above the old 520px cutoff.
+    for width in (523, 562):
+        player.evaluate("(el, w)=>{el.style.width=w+'px';el.dataset.ctrlHidden='false'}", width)
+        expect(right).to_be_visible()
+        page.locator('.bpx-player-ctrl-full').click(trial=True)
+        player.evaluate("el=>el.dataset.ctrlHidden='true'")
+        expect(right).to_be_hidden()
+    player.evaluate("""el=>{
+        el.dataset.ctrlHidden='false';
+        el.style.width='296px';
+        el.style.height='166.5px';
+        el.querySelector('.bpx-player-ctrl-quality-result-name').textContent='自动';
+        el.querySelector('.bpx-player-ctrl-time-label').textContent='01:23:45 / 10:59:59';
+        const pip=document.createElement('div');
+        pip.className='bpx-player-ctrl-btn bpx-player-ctrl-pip';
+        el.querySelector('.bpx-player-ctrl-wide').before(pip);
+    }""")
+    label = page.locator('.bpx-player-ctrl-time-label')
+    assert label.evaluate("""el=>{
+        const range=document.createRange(),button=el.parentElement.getBoundingClientRect();
+        range.selectNodeContents(el);
+        const r=range.getBoundingClientRect();
+        return r.left>=button.left && r.right<=button.right;
+    }""")
+    assert right.bounding_box()['height'] == 32
+    page.locator('.bpx-player-ctrl-full').click(trial=True)
+    checks.append('Requested controls stay visible at intermediate widths. Long durations and a nine-action row fit a 320px window')
+    assert_format_controls(page)
+    checks.append('Dolby and Hi-Res labels retain their aspect ratios, clickable areas and native visibility in windowed and fullscreen modes')
     assert_comment_decorations(page)
     checks.append('Comment and reply decorations toggle while avatars and verification stay visible')
     browser.close()

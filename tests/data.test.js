@@ -2,6 +2,47 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const Data = require('../src/core/data.js');
 
+test('sidebar history resumes the right part, clamps progress and restarts completed videos',()=>{
+  const record={business:'archive',page:3,bvid:'BVpart'};
+  const video={history:record,title:'In progress',author_name:'Creator',view_at:400,progress:125,duration:400,cover:'//i0.hdslb.com/a.jpg'};
+  const rows=Data.normalizeSidebarVideos('history',{code:0,data:{list:[
+    null,{...video,history:{business:'article',oid:1}},video,video,
+    {...video,progress:-1,history:{business:'archive',bvid:'BVdone',page:1}},
+    {...video,progress:450,history:{business:'archive',oid:42}},
+    {...video,progress:0,history:{business:'archive',oid:55,page:0}},
+    {...video,history:{business:'archive',bvid:'BVx?param',oid:'1/foo'},uri:'javascript:alert(1)'},
+  ]}},1000);
+  assert.deepEqual(rows.map(row=>row.href),['BVpart?p=3&t=125','BVdone','av42','av55'].map(id=>'https://www.bilibili.com/video/'+id));
+  assert.equal(rows[0].time,'10分钟前');
+  assert.equal(rows[0].elapsed,'2:05');
+  assert.equal(rows[0].progress,125/400);
+  assert.equal(rows[0].thumbnail,'https://i0.hdslb.com/a.jpg');
+  assert.deepEqual(rows.map(row=>row.finished),[false,true,true,false]);
+  assert.deepEqual(rows.map(row=>row.progress),[125/400,1,1,0]);
+});
+
+test('sidebar history uses the latest progress for each part of an archive',()=>{
+  const part=(page,progress)=>({history:{business:'archive',bvid:'BVmulti',page},title:'Series',is_finish:1,progress,duration:250});
+  const rows=Data.normalizeSidebarVideos('history',{code:0,data:{list:[part(1,77),part(1,10),part(2,80)]}});
+  assert.deepEqual(rows.map(item=>item.href),[
+    'https://www.bilibili.com/video/BVmulti?t=77',
+    'https://www.bilibili.com/video/BVmulti?p=2&t=80',
+  ]);
+});
+
+test('sidebar uploads retain publishing order, skip non-video posts and show at most twenty distinct videos',()=>{
+  const post=bvid=>({modules:{module_author:{name:'Author',pub_time:'Yesterday'},module_dynamic:{major:{
+    archive:{title:'Title',duration_text:'2:50',bvid}
+  }}}});
+  const items=[null,{modules:{module_dynamic:{desc:{text:'text only'}}}},post('BVx?bad'),post('BVa'),post('BVa'),...Array.from({length:22},(_,i)=>post('BV'+i))];
+  const rows=Data.normalizeSidebarVideos('dynamic',{code:0,data:{items}});
+  assert.equal(rows.length,20);
+  assert.deepEqual(rows.map(row=>row.href.split('/').pop()),['BVa',...Array.from({length:19},(_,i)=>'BV'+i)]);
+  assert.equal(rows[0].duration,'2:50');
+  assert.equal(rows[0].time,'Yesterday');
+  assert.deepEqual(Data.normalizeSidebarVideos('dynamic',{code:-101,data:{items}}),[]);
+});
+
 test('forwarded dynamics preserve both the shared post and the original discussion target',()=>{
   const [post]=Data.normalizeDynamic({code:0,data:{items:[{
     id_str:'101',modules:{module_dynamic:{desc:{text:'My comment'}}},

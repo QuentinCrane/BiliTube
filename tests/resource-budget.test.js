@@ -8,6 +8,27 @@ const root = path.resolve(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const UI = require('../src/core/ui.js');
 const Data = require('../src/core/data.js');
+const Extract = require('../src/core/extract.js');
+
+test('home covers reuse only matching native CDN images with a usable 16:9 crop', () => {
+  const base = 'https://i0.hdslb.com/bfs/archive/';
+  const videos = Array.from({length:8}, (_,i) => ({thumbnail:base+i+'.jpg'}));
+  videos[6].thumbnail = 'https://i0.hdslb.com.example.org/bfs/archive/6.jpg';
+  const cover = (i, suffix='672w_378h_1c_!web-home-common-cover.avif') => videos[i].thumbnail + '@' + suffix;
+  const images = [
+    {currentSrc:cover(0),complete:true,naturalWidth:672},
+    {currentSrc:cover(1,'480w_270h_1c.webp'),complete:false},
+    {currentSrc:cover(2,'120w_68h_1c.webp')},
+    {currentSrc:cover(3,'672w_672h_1c.webp')},
+    {currentSrc:cover(4),complete:true,naturalWidth:0},
+    {currentSrc:cover(5)+'?other=image'},
+    {currentSrc:cover(6)},
+    {currentSrc:cover(7)+'@invalid'},
+  ];
+  Extract.reuseHomeCovers(videos,{getElementById:()=>({querySelectorAll:()=>images})});
+  assert.deepEqual(videos.filter(v=>v.nativeCover).map(v=>v.nativeCover),images.slice(0,2).map(img=>img.currentSrc));
+  assert.equal(videos[0].thumbnail,base+'0.jpg');
+});
 
 test('image hosts get one sized WebP variant and everything else is untouched', () => {
   const cover = 'https://i2.hdslb.com/bfs/archive/9ed76ef38bde2543f7cfe0b7edcf6bcc2d90855e.jpg';

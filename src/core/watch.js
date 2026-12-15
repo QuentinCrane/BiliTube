@@ -2,11 +2,12 @@
   const ui = root && root.BiliTubeUI || (typeof require === 'function' ? require('./ui.js') : null);
   const extract = root && root.BiliTubeExtract || (typeof require === 'function' ? require('./extract.js') : null);
   const ambient = root && root.BiliTubePlayerAmbient || (typeof require === 'function' ? require('./player-ambient.js') : null);
+  const interpolator = root && root.BiliTubePlayerInterpolator || (typeof require === 'function' ? require('./player-interpolator.js') : null);
   const overlay = root && root.BiliTubeNativeOverlay || (typeof require === 'function' ? require('./native-overlay.js') : null);
-  const api = factory(ui, extract, ambient, overlay);
+  const api = factory(ui, extract, ambient, interpolator, overlay);
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   if (root) root.BiliTubeWatch = api;
-})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient, Overlay) {
+})(typeof globalThis !== 'undefined' ? globalThis : this, function createWatchModule(UI, Extract, Ambient, Interpolator, Overlay) {
   const T = (key, fallback, substitutions) => {
     const i18n = typeof globalThis !== 'undefined' && globalThis.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
@@ -30,6 +31,7 @@
   const RELATED_SELECTOR = `.bt-native-watch-related,${REGION_DEFS.find(def => def.marker === 'bt-native-watch-related').selector}`;
   const NATIVE_PREVIEW_SELECTOR = '.v-recommend-inline-player video';
   const PLAYER_INTERIOR = '#playerWrap,#bilibili-player-wrap,#bilibili-player,#bilibiliPlayer,.bpx-player-container';
+  const FULL_SCREENS = new Set(['web','full','web-fullscreen','pagefullscreen','page-fullscreen']);
   const ROOT_CLASSES = ['bt-watch-decorated','bt-watch-ready','bt-player-wide','bt-player-web-fullscreen','bt-player-mini','bt-player-browser-fullscreen','bt-native-lightbox','bt-watch-danmaku-open'];
   const CORE_MARKERS = new Set(['bt-watch-native-layout','bt-native-watch-main','bt-native-watch-aside','bt-native-watch-player-host','bt-native-watch-info']);
 
@@ -61,6 +63,8 @@
     const marked = new Set();
     const ambient = Ambient && Ambient.createController(doc);
     let ambientHost = null;
+    const interpolator = Interpolator && Interpolator.createController(doc);
+    let interpolatorHost = null;
     let playerMode = '';
 
     function first(selectors, root = doc) {
@@ -200,6 +204,14 @@
       else ambient.setEnabled(enabled);
     }
 
+    function syncInterpolator() {
+      if (!interpolator || !layer) return;
+      const host = first(REGION_DEFS[4].selectors);
+      const config = callbacks.playerVfiConfig ? callbacks.playerVfiConfig() : { enabled: false };
+      if (host !== interpolatorHost) { interpolatorHost = host; interpolator.mount(host, config); }
+      else interpolator.setConfig(config);
+    }
+
     function discoverRegions() {
       pruneDetachedMarkers();
       let found = 0;
@@ -241,9 +253,7 @@
         }
       }
       if (!regions.size) return;
-      const activeScreens = playerScreens();
-      const nativeMode = activeScreens.some(value => ['wide','web','web-fullscreen','pagefullscreen','page-fullscreen'].includes(value));
-      if (nativeMode) return;
+      if (doc.fullscreenElement || doc.webkitFullscreenElement || playerScreens().some(value => FULL_SCREENS.has(value))) return;
       pruneDetachedMarkers();
       let coreChanged = false;
       for (const candidate of regions) {
@@ -256,12 +266,7 @@
       ensureAuthorRow();
       if (coreChanged) {
         const ready = coreRegionsReady();
-        if (ready) {
-          discoverRegions();
-          startObservers(ready);
-          syncPlayerMode();
-          syncAmbient();
-        }
+        if (ready) bindRegions(ready);
       }
     }
 
@@ -477,9 +482,9 @@
       const screens = playerScreens();
       const html = doc.documentElement;
       const browserFull = Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
-      const web = browserFull || screens.some(value => ['web','web-fullscreen','pagefullscreen','page-fullscreen'].includes(value));
+      const web = browserFull || screens.some(value => FULL_SCREENS.has(value));
       const wide = !web && screens.includes('wide');
-      const mini = !web && screens.includes('mini');
+      const mini = !web && !wide && screens.includes('mini');
       html.classList.toggle('bt-player-wide', wide);
       html.classList.toggle('bt-player-web-fullscreen', web);
       html.classList.toggle('bt-player-mini', mini);
@@ -492,13 +497,14 @@
         if (web) { drawer?.close(); stopOverlayGuard(); stopRecommendationPreview(); }
         else startOverlayGuard();
         if (ambient && ambientHost) ambient.refresh();
+        if (interpolator && interpolatorHost) interpolator.refresh();
       }
-      const nativeMode = web || wide;
-      if (nativeMode) {
-        if (web) clearMarkers();
-        if (regionObserver) { regionObserver.disconnect(); regionObserver = null; }
+      // Wide mode still uses our layout. BPX can return directly to it from
+      // fullscreen without ever reporting a normal frame.
+      if (web) {
+        clearMarkers();
         stopClassObserver();
-      } else if (modeObserver && !regionObserver) {
+      } else if (modeObserver && !classObserver) {
         const ready = coreRegionsReady();
         if (ready) { discoverRegions(); startObservers(ready); }
       }
@@ -519,6 +525,14 @@
       modeSyncTimer = nextFrame(() => { modeSyncTimer = null; syncPlayerMode(); });
     }
 
+    function bindRegions(ready) {
+      discoverRegions();
+      startObservers(ready);
+      syncPlayerMode();
+      syncAmbient();
+      syncInterpolator();
+    }
+
     function startObservers(ready = coreRegionsReady()) {
       stopObservers();
       setRecommendationHoverRoot(ready?.aside || null);
@@ -530,6 +544,16 @@
         const shallow = new WeakSet();
         const internal = `${PLAYER_INTERIOR},#bilitube-watch-layer,.bt-watch-author-row`;
         regionObserver = new MutationObserver((mutations) => {
+          // Navigation can swap the whole host, including a preconfigured
+          // data-screen, without any attribute mutation on the previous host.
+          if (!ready.player.isConnected) {
+            const next = coreRegionsReady();
+            if (next) { bindRegions(next); return; }
+            if (ambientHost?.isConnected === false) syncAmbient();
+            if (interpolatorHost?.isConnected === false) syncInterpolator();
+            if (playerMode !== 'normal') syncPlayerMode();
+          }
+          if (playerMode === 'web') return;
           const added = new Set();
           let removedNodes = false;
           let mainChanged = false;
@@ -554,7 +578,6 @@
           // Player state and author readiness are shared by the whole delivery,
           // not by each of the many sibling nodes in a comment update.
           if (removedNodes) pruneDetachedMarkers();
-          if (ambientHost?.isConnected === false) syncAmbient();
           discoverAddedRegionBatch(roots, true, app => {
             if (!shallow.has(app)) observeOutsidePlayer(app, ambientHost);
           });
@@ -608,8 +631,23 @@
         for (const node of [ready.layout, ready.main, ready.aside, ready.player, ready.info]) {
           if (node) classObserver.observe(node, { attributes: true, attributeFilter: ['class'] });
         }
-        modeObserver = new MutationObserver(schedulePlayerModeSync);
-        modeObserver.observe(ready.player, { subtree: true, attributes: true, attributeFilter: ['data-screen'] });
+        // Observe only the path to BPX once it exists. Replacing an inner
+        // container must not leave the page stuck in its old screen mode.
+        let screen;
+        function observeScreen() {
+          modeObserver.disconnect();
+          screen = ready.player.querySelector('.bpx-player-container') || ready.player.querySelector('[data-screen]');
+          modeObserver.observe(ready.player, { childList: true, subtree: !screen, attributes: true, attributeFilter: ['data-screen'] });
+          for (let node = screen; node && node !== ready.player; node = node.parentElement) {
+            modeObserver.observe(node, { childList: node !== screen, attributes: true, attributeFilter: ['data-screen'] });
+          }
+        }
+        modeObserver = new MutationObserver((records) => {
+          if (!screen || !ready.player.contains(screen)) observeScreen();
+          else if (!records.some(record => record.type === 'attributes')) return;
+          schedulePlayerModeSync();
+        });
+        observeScreen();
       }
       fullscreenHandler = schedulePlayerModeSync;
       doc.addEventListener('fullscreenchange', fullscreenHandler);
@@ -696,10 +734,7 @@
         layer?.querySelector('.bt-topbar-right')?.prepend(danmakuToggle());
         doc.documentElement.classList.add('bt-watch-author-fallback');
       }, 6000);
-      discoverRegions();
-      startObservers(ready);
-      syncPlayerMode();
-      syncAmbient();
+      bindRegions(ready);
       doc.documentElement.classList.add('bt-watch-decorated','bt-watch-ready');
       doc.documentElement.classList.remove('bilitube-watch-preflight');
       if (!recommendationListening) { doc.addEventListener('click', recommendationClick, true); doc.addEventListener('keydown', recommendationKeydown, true); recommendationListening = true; }
@@ -743,6 +778,7 @@
       if (!layer) return;
       syncPlayerMode();
       syncAmbient();
+      syncInterpolator();
     }
     function updateTheme(theme) {
       layerTheme = theme;
@@ -769,6 +805,8 @@
       stopObservers();
       if (ambient) ambient.destroy();
       ambientHost = null;
+      if (interpolator) interpolator.destroy();
+      interpolatorHost = null;
       playerMode = '';
       if (recommendationListening) { doc.removeEventListener('click', recommendationClick, true); doc.removeEventListener('keydown', recommendationKeydown, true); }
       recommendationListening = false;
@@ -792,7 +830,7 @@
       }
     }
 
-    return { mount, updateContext, updateChrome, updateTheme, updateRecommendationPreference, syncAmbient, toggleSidebar, destroy, revealNativeMeta };
+    return { mount, updateContext, updateChrome, updateTheme, updateRecommendationPreference, syncAmbient, syncInterpolator, toggleSidebar, destroy, revealNativeMeta };
   }
 
   return { createDecorator, MAX_RETRIES };

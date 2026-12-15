@@ -5,7 +5,7 @@
 })(typeof globalThis !== 'undefined' ? globalThis : this, function createApiClient(root) {
   const snapshots=new Map(),refreshedAt=new Map(),waiting=new Set();
   const nativeTypes=new Set(['home','search','space-archives','space-relations','dynamic','watchlater']);
-  const reads=new Set(['home','search','search-detail','space-archives','space-profile','space-relations','dynamic','watchlater','favorites','home-sections','home-category','account','subscriptions','preview','search-suggest','search-default','search-trending']);
+  const reads=new Set(['home','search','search-detail','space-archives','space-profile','space-relations','dynamic','watchlater','favorites','home-sections','home-category','account','subscriptions','sidebar-history','sidebar-dynamic','preview','search-suggest','search-default','search-trending']);
   const bridgeWaiting=new Map();let bridgeSequence=0;
   const nativeGraceMs=250;
   const homeFirstPage=key('home');
@@ -148,7 +148,16 @@
         // The homepage bridge has already ruled out a server-embedded feed.
         // Keep accepting native network responses while the fallback runs.
         if(id===homeFirstPage&&href===homeWithoutEmbeddedFeed)send();
-        else backup=setTimeout(send,nativeGraceMs);
+        else if(id===homeFirstPage&&options.reuseHomeCovers){
+          backup=setTimeout(()=>{
+            // The HTML already contains the native recommendations. A busy
+            // parser can delay delivery of the matching feed message a little.
+            // A definitive "missing" signal still calls send immediately.
+            if(root.document?.querySelector?.('#app img[src*="web-home-common-cover"],#app source[srcset*="web-home-common-cover"]')){
+              backup=setTimeout(send,150);
+            }else send();
+          },nativeGraceMs);
+        }else backup=setTimeout(send,nativeGraceMs);
       }else send();
     });
   }

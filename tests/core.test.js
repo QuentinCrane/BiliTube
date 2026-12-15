@@ -100,7 +100,8 @@ test('a newer theme request prevents an older snapshot commit and cleanup', asyn
   transitions[1].readyNow();await Promise.resolve();assert.equal(theme,'dark');assert.equal(animations.length,1);
   assert.deepEqual(animations[0].frames,{opacity:[1,0]});
   assert.equal(animations[0].options.pseudoElement,'::view-transition-old(root)');
-  assert.ok(animations[0].options.duration<=200);
+  assert.equal(animations[0].options.duration,260);
+  assert.equal(animations[0].options.easing,'cubic-bezier(.33,0,.24,1)');
   transitions[1].finishNow();await last;await Promise.resolve();await Promise.resolve();assert.equal(classes.has('bt-theme-reveal'),false);
 });
 

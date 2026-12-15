@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <title>BiliTube WebGPU RIFE Benchmark</title>
+  <style>
+    body{margin:0;padding:24px;font:14px/1.5 system-ui,sans-serif;background:#0f1419;color:#edf2f7}
+    .bar{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin-bottom:16px}
+    label,button,select{font:inherit}
+    button,input[type=file]{padding:6px 12px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc;cursor:pointer}
+    .stage{position:relative;width:min(1280px,100%);aspect-ratio:16/9;background:#000;overflow:hidden;border-radius:12px;border:1px solid #263241}
+    video,.bt-player-vfi{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+    .bt-player-vfi{pointer-events:none;inset:auto;clip-path:inset(0 var(--split,0%) 0 0)}
+    .bt-player-vfi-hud{position:absolute;top:8px;left:8px;color:#dbeafe;background:#0f1419;padding:4px 8px;font-family:ui-monospace,monospace}
+    .split-line{position:absolute;top:0;bottom:0;width:2px;background:#38bdf8;pointer-events:none;z-index:3}
+    .hud{margin-top:12px;font-family:ui-monospace,monospace;color:#93c5fd}
+  </style>
+</head>
+<body>
+  <div class="bar">
+    <label>模型 (.btrife / .onnx): <input id="modelFile" type="file" accept=".btrife,.onnx"></label>
+    <label>视频 (.mp4 / .webm): <input id="videoFile" type="file" accept="video/*"></label>
+    <label>推理分辨率:
+      <select id="scale">
+        <option value="auto" selected>自动</option>
+        <option value="0.5">0.5x</option>
+        <option value="0.35">0.35x</option>
+        <option value="0.25">0.25x</option>
+        <option value="0.75">0.75x</option>
+      </select>
+    </label>
+    <label><input id="animeMode" type="checkbox"> Anime Mode</label>
+    <label>对比分屏: <input id="split" type="range" min="0" max="100" value="100"></label>
+    <button id="togglePlay" type="button">播放 / 暂停</button>
+    <label>进度: <input id="seek" type="range" aria-label="播放进度" min="0" max="0" value="0" step="0.1"></label>
+  </div>
+  <div id="player"><div class="bpx-player-video-perch">
+    <div id="stage" class="stage bpx-player-video-wrap">
+      <video id="video" loop muted playsinline></video>
+      <div id="splitLine" class="split-line" style="left:100%"></div>
+    </div>
+  </div></div>
+  <div id="hud" class="hud">请选择 .btrife/.onnx 模型和本地视频文件开始 WebGPU 基准测试。</div>
+
+  <script src="../src/core/vfi-model-format.js"></script>
+  <script src="../src/core/vfi-engine.js"></script>
+  <script src="../src/core/player-interpolator.js"></script>
+  <script>
+    const player = document.getElementById('player');
+    const stage = document.getElementById('stage');
+    const video = document.getElementById('video');
+    const hud = document.getElementById('hud');
+    const split = document.getElementById('split');
+    const splitLine = document.getElementById('splitLine');
+    const seek = document.getElementById('seek');
+    const scale = document.getElementById('scale');
+    const anime = document.getElementById('animeMode');
+    let model = null;
+    let videoUrl = '';
+    let modelLoadId = 0;
+
+    const controller = BiliTubePlayerInterpolator.createController(document, {
+      loadModel: () => ({ status: model ? 'ready' : 'missing', buffer: model }),
+    });
+    const config = () => ({ enabled: Boolean(model), scale: scale.value, animeMode: anime.checked });
+
+    split.addEventListener('input', () => {
+      const pct = Number(split.value);
+      stage.style.setProperty('--split', `${100 - pct}%`);
+      splitLine.style.left = `${pct}%`;
+    });
+    document.getElementById('togglePlay').onclick = async () => {
+      if (!video.src) return;
+      if (video.paused) {
+        try { await video.play(); } catch (error) { hud.textContent = error.message; }
+      } else {
+        video.pause();
+      }
+    };
+    video.addEventListener('loadedmetadata', () => { seek.max = video.duration; });
+    video.addEventListener('timeupdate', () => { seek.value = video.currentTime; });
+    seek.addEventListener('input', () => { video.currentTime = Number(seek.value); });
+
+    document.getElementById('modelFile').onchange = async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      const loadId = ++modelLoadId;
+      hud.textContent = '正在加载模型…';
+      try {
+        let buf = await file.arrayBuffer();
+        if (loadId !== modelLoadId) return;
+        if (!file.name.toLowerCase().endsWith('.btrife')) {
+          buf = BiliTubeVfiModelFormat.packOnnxToBtrife(buf, { dtype: 'f16', foldBeta: true });
+        }
+        BiliTubeVfiModelFormat.parseBtrife(buf);
+        model = buf;
+        controller.mount(player, config());
+        hud.textContent = video.src ? '' : '模型已加载，请选择视频。';
+      } catch (error) {
+        if (loadId === modelLoadId) hud.textContent = `模型加载失败：${error.message}`;
+      }
+    };
+
+    document.getElementById('videoFile').onchange = async (event) => {
+      const file = event.target.files[0];
+      if (!file) return;
+      if (videoUrl) URL.revokeObjectURL(videoUrl);
+      videoUrl = URL.createObjectURL(file);
+      video.src = videoUrl;
+      hud.textContent = model ? '' : '请加载补帧模型。';
+      try { await video.play(); } catch (error) { hud.textContent = error.message; }
+    };
+
+    scale.onchange = anime.onchange = () => controller.setConfig(config());
+  </script>
+</body>
+</html>

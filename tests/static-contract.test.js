@@ -54,5 +54,5 @@ test('the light baseline shares its BiliTube accent with standalone native chrom
   const css = read('src/styles/core.css');
   const block = css.match(/[^\n]*html\[data-bt-theme="light"\][^{}]*#bilitube-native-layer\[data-bt-theme="light"\][^{}]*\{([^}]*)\}/);
   assert.ok(block, 'light baseline block must exist');
-  assert.match(block[1], /--bt-accent:#007297/);
+  assert.match(block[1], /--bt-accent:#006ba6/);
 });

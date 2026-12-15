@@ -8,6 +8,7 @@
   // already-committed DOM change looks. Every entry point is allowed to bail.
   const LIMITS = {
     maxVisibleCards: 24, // measured cards per flip; more means a jump is safer
+    maxGeometryReads: 32, // also bound work on long lists without preview observers
     maxNewCards: 8, // fade-in budget for freshly inserted cards
     minDistance: 0.5, // px; ignore sub-pixel settling
     duration: 320,
@@ -36,6 +37,7 @@
     const shouldMeasure = typeof options.shouldMeasure === 'function' ? options.shouldMeasure : () => true;
     const limits = { ...LIMITS, ...(options.limits || {}) };
     const running = new Map(); // element -> Animation
+    let tilt = null;
     let version = 0;
 
     function motionMode() {
@@ -80,8 +82,68 @@
       }
     }
     function cancel() {
+      resetTilt();
       version += 1; // invalidates any handle measured before this point
       cancelAnimations();
+    }
+    function resetTilt() {
+      if (!tilt) return;
+      const {thumb, frame, listeners} = tilt;
+      tilt = null;
+      listeners.abort();
+      if (frame !== null) win.cancelAnimationFrame(frame);
+      thumb.style.removeProperty('--bt-tilt');
+      thumb.classList.remove('is-tilting');
+    }
+    // Measure the stationary link, never its tilted child. Only the hovered
+    // cover tracks the pointer and only one transform is committed per frame.
+    function bindDepth(outlet) {
+      if (!win?.matchMedia || !win.requestAnimationFrame) return;
+      const reduce = win.matchMedia('(prefers-reduced-motion: reduce)');
+      const enabled = () => motionMode()==='full' && doc.documentElement.classList.contains('bt-depth-motion')
+        && !doc.hidden && !reduce.matches && !themeRevealActive();
+      function enter(event) {
+        if (event.pointerType==='touch' || event.buttons || !enabled()) return;
+        const link = event.target.closest?.('.bt-thumb-link,.bt-search-thumb');
+        if (!link || link===tilt?.link) return;
+        const thumb = link.querySelector('.bt-thumb');
+        if (!thumb || thumb.classList.contains('bt-preview-active')) return;
+        resetTilt();
+        const listeners = new AbortController();
+        const options = {passive:true,signal:listeners.signal};
+        const state = tilt = {link,thumb,listeners,frame:null};
+        const paint = () => {
+          state.frame = null;
+          if (!link.isConnected || !enabled() || thumb.classList.contains('bt-preview-active')) { resetTilt(); return; }
+          if (!state.bounds) {
+            state.bounds = link.getBoundingClientRect();
+            thumb.classList.add('is-tilting');
+          }
+          const rect = state.bounds;
+          if (!rect.width || !rect.height) { resetTilt(); return; }
+          const unit = value => Math.max(-1,Math.min(1,2*value-1));
+          const x = unit((state.x-rect.left)/rect.width);
+          const y = unit((state.y-rect.top)/rect.height);
+          // Lift the near edge, limiting its travel on wide covers.
+          const angleX = y*Math.min(2.4,480/rect.height);
+          const angleY = -x*Math.min(1.8,480/rect.width);
+          thumb.style.setProperty('--bt-tilt',`rotateX(${angleX.toFixed(2)}deg) rotateY(${angleY.toFixed(2)}deg)`);
+        };
+        const move = point => {
+          state.x = point.clientX;
+          state.y = point.clientY;
+          if (state.frame===null) state.frame = win.requestAnimationFrame(paint);
+        };
+        link.addEventListener('pointermove',move,options);
+        for (const type of ['pointerleave','pointercancel','playing']) link.addEventListener(type,resetTilt,{...options,capture:type==='playing'});
+        win.addEventListener('scroll',resetTilt,{...options,capture:true});
+        win.addEventListener('resize',resetTilt,options);
+        win.addEventListener('blur',resetTilt,options);
+        reduce.addEventListener('change',resetTilt,options);
+        move(event);
+      }
+      outlet.addEventListener('pointerover',enter,{passive:true});
+      return () => { outlet.removeEventListener('pointerover',enter); resetTilt(); };
     }
     function track(node, animation) {
       if (!animation) return;
@@ -95,18 +157,20 @@
 
     // Snapshot visible, keyed cards before a same-route reconcile. Returns null
     // whenever the frame is not worth animating, so callers can skip the work.
-    function measure(container) {
+    function measure(container, articles) {
       if (!container || !allowed('reconcile')) return null;
       cancelAnimations(); // never stack two flips on the same nodes
       const id = ++version;
       const height = viewportHeight();
       const cards = [];
       const nodes = new Set();
-      for (const node of container.querySelectorAll('article')) {
+      let reads = 0;
+      for (const node of articles || container.querySelectorAll('article')) {
         if (!node.__btCardKey || !shouldMeasure(node)) continue;
+        if (++reads > limits.maxGeometryReads) break;
         const rect = node.getBoundingClientRect();
         if (!rect.width || !rect.height) continue;
-        if (rect.bottom <= 0 || rect.top >= height) continue;
+        if (rect.top + rect.height <= 0 || rect.top >= height) continue;
         cards.push({ node, rect: { left: rect.left, top: rect.top } });
         nodes.add(node);
         if (cards.length > limits.maxVisibleCards) return null;
@@ -123,7 +187,7 @@
       // viewport reads as a layout jump instead of a reorder.
       const maxShiftX = Math.max(1200, Number(win && win.innerWidth) || 1600);
       const maxShiftY = Math.max(900, viewportHeight() * 1.4);
-      let count = 0;
+      const shifts = [];
       for (const entry of handle.cards) {
         const node = entry.node;
         if (!canAnimateNode(node)) continue;
@@ -133,15 +197,18 @@
         const dy = entry.rect.top - rect.top;
         if (Math.abs(dx) < limits.minDistance && Math.abs(dy) < limits.minDistance) continue;
         if (Math.abs(dx) > maxShiftX || Math.abs(dy) > maxShiftY) continue;
+        shifts.push({node,dx,dy});
+      }
+      // Finish reading layout before starting any compositor animations.
+      for (const {node,dx,dy} of shifts) {
         stop(node);
         // additive transform keeps any hover CSS transform the card already owns
         track(node, node.animate(
           [{ transform: `translate(${dx.toFixed(2)}px, ${dy.toFixed(2)}px)` }, { transform: 'translate(0px, 0px)' }],
           { duration, easing: EASING, composite: 'add', fill: 'none' }
         ));
-        count += 1;
       }
-      return count;
+      return shifts.length;
     }
 
     // The append renderer supplies the new cards directly, so long feeds do
@@ -150,13 +217,18 @@
       if (!cards || !allowed('append')) return 0;
       const height = viewportHeight();
       const duration = motionMode() === 'subtle' ? limits.durationSubtle : limits.enterDuration;
-      let count = 0;
+      const entering = [];
+      let reads = 0;
       for (const node of cards) {
-        if (count >= limits.maxNewCards) break;
+        if (entering.length >= limits.maxNewCards || reads >= limits.maxGeometryReads) break;
         if (!canAnimateNode(node)) continue;
+        reads++;
         const rect = node.getBoundingClientRect();
         if (!rect.width || !rect.height) continue;
-        if (rect.top > height + 200) continue; // below the fold: skip the paint
+        if (rect.top + rect.height <= 0 || rect.top > height + 200) continue;
+        entering.push(node);
+      }
+      for (const node of entering) {
         stop(node);
         track(node, node.animate(
           [
@@ -166,20 +238,20 @@
           ],
           { duration, easing: EASING, fill: 'none' }
         ));
-        count += 1;
       }
-      return count;
+      return entering.length;
     }
 
     function prepare() {
       // Called just before a mutation: a card that is still flying would keep a
       // composited transform while its subtree is rewritten.
       if (running.size) cancelAnimations();
+      resetTilt();
     }
     function isActive() { return running.size > 0; }
     function destroy() { cancel(); running.clear(); }
 
-    return { shouldAnimate, allowed, measure, play, enterNew, prepare, cancel, isActive, destroy, motionMode, reducedMotion };
+    return { shouldAnimate, allowed, measure, play, enterNew, bindDepth, prepare, cancel, isActive, destroy, motionMode, reducedMotion };
   }
 
   return { LIMITS, EASING, shouldAnimate, createController };

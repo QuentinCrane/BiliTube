@@ -28,6 +28,6 @@ node scripts/verify.mjs
 
 ## 创建 Release
 
-使用与 Manifest 版本对应的标签和标题，如 `v0.13.0`。把安装压缩包上传为 Release 附件，发布正文使用当期发布说明，并链接安装步骤和完整更新日志。
+使用与 Manifest 版本对应的标签和标题，如 `v0.13.2`。把安装压缩包上传为 Release 附件，发布正文使用当期发布说明，并链接安装步骤和完整更新日志。
 
-[0.13.0 发布文案](RELEASE_NOTES.md) · [更新日志](../CHANGELOG.md) · [引用信息](../CITATION.cff)
+[0.13.2 发布文案](RELEASE_NOTES.md) · [更新日志](../CHANGELOG.md) · [引用信息](../CITATION.cff)

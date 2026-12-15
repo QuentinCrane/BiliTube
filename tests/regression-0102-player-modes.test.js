@@ -21,10 +21,10 @@ test('web fullscreen removes BiliTube chrome while leaving player ownership to B
   assert.doesNotMatch(css, /bt-player-mode-transition/);
 });
 
-test('web fullscreen releases BiliTube region markers before native viewport ownership', () => {
+test('fullscreen releases region markers and restores them even on a direct return to wide mode', () => {
   const watch = read('src/core/watch.js');
   assert.match(watch, /function playerScreens\(\)[\s\S]*const player = first\(REGION_DEFS\[4\]\.selectors\)/);
-  assert.match(watch, /const nativeMode = web \|\| wide;[\s\S]*if \(web\) clearMarkers\(\)/);
+  assert.match(watch, /if \(web\) \{\s*clearMarkers\(\);\s*stopClassObserver\(\);\s*\} else if \(modeObserver && !classObserver\)[\s\S]*?discoverRegions\(\); startObservers\(ready\)/);
 });
 
 test('wide mode keeps the native sidebar available while mini keeps the normal Watch grid', () => {

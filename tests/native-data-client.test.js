@@ -12,6 +12,7 @@ function harness(href='https://search.bilibili.com/all?keyword=demo',readyState=
   context.postMessage=message=>posted.push(message);
   vm.runInContext(fs.readFileSync(require.resolve('../src/core/api-client.js'),'utf8'),context);
   return {api:context.BiliTubeApiClient,sent,timers,posted,
+    nativeCovers(){context.document.querySelector=()=>({});},
     finishParsing(){context.document.readyState='interactive';context.document.dispatchEvent(new Event('readystatechange'));},
     tick(ms){for(const [id,timer] of [...timers])if(timer.ms===ms){timers.delete(id);timer.fn();}},
     deliver(payload,type='native-data'){context.payload=payload;context.type=type;context.listener=listener;vm.runInContext("listener({source:window,data:{source:'bilitube-bridge-core',type,payload}})",context);}};
@@ -72,6 +73,28 @@ test('search with no embedded response surfaces its worker failure shortly after
   h.tick(250);
   assert.equal(await pending,failure);
   assert.equal(h.timers.size,0);
+});
+
+test('native cover markup allows a bounded handoff to an embedded homepage response',async()=>{
+  const href='https://www.bilibili.com/';
+  for(const scenario of ['embedded','missing','timeout','off']){
+    const h=harness(href,'loading');
+    h.nativeCovers();
+    const pending=h.api.request('home',{page:1,nativeFirst:true},{reuseHomeCovers:scenario!=='off'});
+    h.tick(250);
+    assert.equal(h.sent.length,scenario==='off'?1:0);
+    const payload={code:0,data:{item:[]}};
+    if(scenario==='embedded')h.deliver({type:'home',params:{page:1},href,payload});
+    if(scenario==='missing'){
+      h.deliver({href},'native-home-missing');
+      assert.equal(h.sent.length,1);
+    }
+    h.tick(150);
+    assert.equal(h.sent.length,scenario==='embedded'?0:1);
+    h.sent[0]?.reply({ok:true,data:payload});
+    assert.equal(await pending,payload);
+    assert.equal(h.timers.size,0);
+  }
 });
 
 test('a parsed homepage without embedded data starts one fallback and still accepts native data',async()=>{

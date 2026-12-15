@@ -180,6 +180,8 @@ def check_shared_watch_later(context, worker, page):
         }
         if(path.endsWith('/feed/rcmd'))return Promise.resolve(ok({item:[video]}));
         if(path==='/x/web-interface/nav')return Promise.resolve(ok(state.account));
+        if(path.endsWith('/history/cursor'))return Promise.resolve(new Response('',{status:412}));
+        if(path.endsWith('/feed/all')&&url.searchParams.get('type')==='video')return Promise.resolve(new Response('{"code":-101}'));
         if(path.endsWith('/feed/all'))return Promise.resolve(ok({items:[{id_str:'123',modules:{
           module_author:{mid:state.account.mid,name:state.account.uname},module_dynamic:{desc:{text:state.update}},
         }}]}));
@@ -281,6 +283,77 @@ def check_session_resume(context, worker, page):
     expect(page.get_by_text('Third account update', exact=True)).to_be_visible()
     expect(account).to_have_attribute('title','Third account')
     assert account_reads, 'the signed-in page did not perform the fallback account read'
+
+
+def check_sidebar_preview(worker, page, settings):
+    reads = []
+    def preview_response(route):
+        request = route.request
+        assert request.headers.get('origin') == 'https://www.bilibili.com'
+        assert 'bili_jct=' in request.all_headers().get('cookie', '')
+        reads.append(request.url)
+        if '/history/cursor' in request.url:
+            data = {'list':[{'history':{'business':'archive','bvid':'BVrecent','page':2},
+                             'title':'Recent video','progress':67,'duration':200}]}
+        else:
+            video = {'aid':42,'bvid':'BVshared','title':'Shared video'}
+            data = {'items':[{'modules':{'module_author':{'name':'Fixture author'},
+                                         'module_dynamic':{'major':{'archive':video}}}}]}
+        if 'list' in data:
+            data['list'].extend({'history':{'business':'archive','bvid':f'BVmore{i}'},'title':f'Video {i}'} for i in range(1,20))
+        route.fulfill(json={'code':0,'data':data}, headers={
+            'Access-Control-Allow-Origin':'https://www.bilibili.com',
+            'Access-Control-Allow-Credentials':'true',
+        })
+    page.route('https://api.bilibili.com/x/web-interface/history/cursor?type=archive&ps=20', preview_response)
+    page.route('https://api.bilibili.com/x/polymer/web-dynamic/v1/feed/all?type=video', preview_response)
+    worker.evaluate("""settings => chrome.storage.local.set({
+        bilitubeCoreSettings:settings,bilitubeSidebarHiddenItems:[],
+    })""", settings)
+    page.bring_to_front()
+    page.set_viewport_size({'width': 1440, 'height': 900})
+    page.goto('https://www.bilibili.com/v/popular/all', wait_until='domcontentloaded')
+    history = page.locator('.bt-sidebar:visible [data-bt-sidebar-item="history"]').last
+    dynamic = page.locator('.bt-sidebar:visible [data-bt-sidebar-item="dynamic"]').last
+    panel = page.locator('.bt-peek:popover-open')
+    video = panel.locator('.bt-peek-video')
+    expect(history).to_be_visible()
+    history_reads = "__watchLaterFixture.requests.filter(p=>p.endsWith('/history/cursor')).length"
+    assert worker.evaluate(history_reads) == 0
+    history.hover()
+    expect(video.first).to_have_attribute('href', 'https://www.bilibili.com/video/BVrecent?p=2&t=67')
+    expect(video).to_have_count(20)
+    video.first.hover()
+    sidebar = page.locator('.bt-sidebar:visible .bt-sidebar-scroll').last
+    before = sidebar.evaluate('el=>el.scrollTop')
+    page.mouse.wheel(0, 3000)
+    expect(video.last).to_be_in_viewport()
+    expect(panel.locator('.bt-peek-head')).to_be_in_viewport()
+    assert sidebar.evaluate('el=>el.scrollTop') == before
+    page.wait_for_timeout(260)
+    expect(video.last).to_be_visible()
+    assert panel.evaluate('el=>!el.getAnimations().length')
+    page.keyboard.press('Escape')
+    expect(panel).to_have_count(0)
+    history.press('ArrowRight')
+    expect(video.first).to_be_focused()
+    assert worker.evaluate(history_reads) == 1
+    worker.evaluate("""settings => chrome.storage.local.set({
+        bilitubeCoreSettings:{...settings,sidebarHistoryPreview:false},
+    })""", settings)
+    expect(panel).to_have_count(0)
+    expect(history).not_to_have_attribute('aria-keyshortcuts', 'ArrowRight')
+    dynamic.press('ArrowRight')
+    expect(video).to_have_attribute('href', 'https://www.bilibili.com/video/BVshared')
+    video.press('ArrowLeft')
+    expect(dynamic).to_be_focused()
+    expect(panel).to_have_count(0)
+    history.hover()
+    page.wait_for_timeout(260)
+    expect(panel).to_have_count(0)
+    assert worker.evaluate(history_reads) == 1
+    assert worker.evaluate("async()=> !JSON.stringify(await chrome.storage.local.get(null)).includes('BVrecent')")
+    assert len(reads) == 2
 
 
 def main():
@@ -456,10 +529,11 @@ def main():
             check_shared_preferences(context, worker, page, settings)
             check_shared_watch_later(context, worker, page)
             check_session_resume(context, worker, page)
+            check_sidebar_preview(worker, page, settings)
             assert not errors, errors
             print(json.dumps({
                 'routes': len(checks), 'checks': checks, 'page_errors': errors,
-                'lifecycle': ['late verification', 'verification on a bridge-free subdomain and after body replacement', 'shared sidebar edits', 'keyboard search history and Escape', 'search history stays cleared across subdomains', 'Watch Later changes reach other tabs and discard older reads', 'returning to an open feed refreshes its account and personalized content, including a same-site account fallback'],
+                'lifecycle': ['late verification', 'verification on a bridge-free subdomain and after body replacement', 'shared sidebar edits', 'keyboard search history and Escape', 'search history stays cleared across subdomains', 'Watch Later changes reach other tabs and discard older reads', 'returning to an open feed refreshes its account and personalized content, including a same-site account fallback', 'sidebar previews read on demand, support keyboard navigation, and respect independent settings'],
             }, ensure_ascii=False, indent=2))
         finally:
             context.close()

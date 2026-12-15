@@ -2,10 +2,17 @@
   "manifest_version": 3,
   "default_locale": "zh_CN",
   "name": "__MSG_ext_name__",
-  "version": "0.13.0",
+  "version": "0.13.2",
   "description": "__MSG_ext_description__",
   "permissions": [
     "storage"
+  ],
+  "optional_host_permissions": [
+    "https://huggingface.co/*",
+    "https://*.hf.co/*",
+    "https://*.huggingface.co/*",
+    "https://hf-mirror.com/*",
+    "https://*.hf-mirror.com/*"
   ],
   "host_permissions": [
     "*://*.bilibili.com/*",
@@ -76,12 +83,16 @@
         "src/core/extract.js",
         "src/core/preview.js",
         "src/core/ui.js",
+        "src/core/sidebar-preview.js",
         "src/core/reconcile.js",
         "src/core/motion.js",
         "src/core/shell.js",
         "src/core/native-overlay.js",
         "src/core/native-adapter.js",
         "src/core/player-ambient.js",
+        "src/core/vfi-model-format.js",
+        "src/core/vfi-engine.js",
+        "src/core/player-interpolator.js",
         "src/core/watch.js",
         "src/core/app.js"
       ],

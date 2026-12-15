@@ -28,7 +28,7 @@
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
   const WATCH_LATER_UPDATED_KEY = 'bilitubeWatchLaterUpdated';
   const watchLaterClientId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-  const defaults = { enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true, playerAmbient:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false };
+  const defaults = { enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true, homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true, playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false };
   const homeSectionSettings = {followed:'homeFollowedShelf',live:'homeLiveShelf',bangumi:'homeBangumiShelf',popular:'homePopularShelf'};
   let settings = { ...defaults };
   let sidebarHiddenItems = [];
@@ -57,6 +57,7 @@
   let sessionReloadPending = false;
   let watchLaterNeedsFresh = false;
   let infiniteObserver = null;
+  let homeAdvanceAt = 0;
   let favoriteFolders = [];
   let favoriteVideos = [];
   let favoriteSelectedId = '';
@@ -70,7 +71,7 @@
   let styleSwitchFrame = null, styleSwitchTimer = null;
   let bridgeWriteSeq = 0;
   const bridgeWritePending = new Map();
-  let rerenderTimer = null;
+  let cancelScheduledRender = null;
   let rerenderAppend = false;
   const domRefreshTimers = new Set();
   const pendingSettingWrites = new Map();
@@ -95,6 +96,8 @@
   const guard = NativeVisibility.createGuard(document);
   const watch = Watch.createDecorator(document);
   const nativeAdapter = NativeAdapter.createAdapter(document);
+  const sidebarReads = new Map();
+  const sidebarPreview = window.BiliTubeSidebarPreview?.createController(document,loadSidebarVideos);
   let preview;
   preview = Preview.createController({
     requestMedia: async (bvid, cid) => {
@@ -164,6 +167,7 @@
       html.classList.toggle('bt-hide-ads', settings.hideAds !== false);
       html.classList.toggle('bt-glass-mode', settings.glassMode === true);
       html.classList.toggle('bt-density-compact', settings.density === 'compact');
+      html.classList.toggle('bt-depth-motion', settings.depthMotion !== false);
       html.dataset.btMotion = settings.motionMode || 'full';
       shell.updateTheme(theme);
       watch.updateTheme(theme);
@@ -251,6 +255,7 @@
     } catch { showToast(T('open_settings_error','无法打开 BiliTube 设置页')); }
   }
   function toggleSidebar() {
+    sidebarPreview?.close();
     if(currentContext?.strategy==='decorate' || currentContext?.strategy==='adapt'){
       if(currentContext.strategy==='decorate')watch.toggleSidebar();
       else {
@@ -447,7 +452,11 @@
       if(searchDetailObserver){row.__btDetailObserved=true;searchDetailObserver.observe(row);}else if(index<4)enqueue(row);
     }
   }
-  function disconnectInfiniteObserver() { if (infiniteObserver) infiniteObserver.disconnect(); infiniteObserver = null; }
+  function disconnectInfiniteObserver() {
+    if (infiniteObserver) infiniteObserver.disconnect();
+    infiniteObserver = null;
+    removeEventListener('scroll',onHomeScroll);
+  }
   function clearDomRefresh() {
     for (const timer of domRefreshTimers) clearTimeout(timer);
     domRefreshTimers.clear();
@@ -460,6 +469,8 @@
          ['bangumi-watch','course-watch','playlist-watch'].includes(route))));
   }
   function restoreNativePage() {
+    resetSidebarPreview();
+    document.documentElement.classList.remove('bt-depth-motion');
     document.documentElement.removeAttribute('data-bt-hide-comment-decorations');
     document.documentElement.removeAttribute('data-bt-watch-action-counts');
     document.documentElement.classList.remove('bt-show-watch-operator-cards');
@@ -470,7 +481,7 @@
     document.getElementById('bilitube-core-toast')?.remove();
     if (routeController) routeController.abort();
     routeController = null;
-    if (rerenderTimer) { clearTimeout(rerenderTimer); rerenderTimer = null; }
+    cancelScheduledRender?.();
     disconnectInfiniteObserver();clearDomRefresh();resetSearchDetails();
     preview.destroy(); watch.destroy(); nativeAdapter.restore(); guard.restore(); shell.destroy(); clearPreflight(); document.documentElement.classList.remove('bt-theme-switching','bt-theme-animating','bt-style-switching','bt-hide-ads','bt-glass-mode','bt-density-compact'); document.documentElement.removeAttribute('data-bt-theme'); document.documentElement.removeAttribute('data-bt-motion');
   }
@@ -489,6 +500,59 @@
   function sessionParams(params) {
     return sessionVersion ? {...params,sessionVersion} : params;
   }
+  function resetSidebarPreview() {
+    sidebarPreview?.close();
+    for (const entry of sidebarReads.values()) {
+      clearTimeout(entry.expiry);
+      entry.controller.abort();
+    }
+    sidebarReads.clear();
+  }
+  function validSidebarPage(kind,payload) {
+    return payload?.code===0 && Array.isArray(kind==='history' ? payload.data?.list : payload.data?.items);
+  }
+  async function readSidebarPage(kind,entry) {
+    const {signal} = entry.controller;
+    const payload = await ApiClient.request(`sidebar-${kind}`,sessionParams({}),{signal});
+    if (signal.aborted || validSidebarPage(kind,payload) || (payload?.code===-101 && !csrfToken())) return payload;
+    // Extension-origin requests can lack same-site cookies or be rejected
+    // with HTTP 412. Retry in the isolated content script, never via postMessage.
+    if (syncSession() || location.protocol!=='https:') return null;
+    const path = kind==='history' ? '/x/web-interface/history/cursor?type=archive&ps=20' : '/x/polymer/web-dynamic/v1/feed/all?type=video';
+    const timer = setTimeout(() => entry.controller.abort(),3500);
+    try {
+      const response = await fetch('https://api.bilibili.com'+path,{
+        credentials:'include',cache:'no-store',redirect:'error',signal,
+      });
+      if (response.ok) return await response.json();
+    } catch {} finally { clearTimeout(timer); }
+    return null;
+  }
+  function loadSidebarVideos(kind) {
+    const option = kind==='history' ? 'sidebarHistoryPreview' : kind==='dynamic' ? 'sidebarDynamicPreview' : '';
+    if (!option || !settings.enabled || !currentContext || settings[option]===false || sidebarHiddenItems.includes(kind)) return null;
+    if (syncSession() || sessionReloadPending) return null;
+    // Share in-flight reads and briefly retain only normalized rows in this
+    // document. Never publish viewing history through the page bridge.
+    const previous = sidebarReads.get(kind);
+    if (previous) return previous.promise;
+    const entry = {controller:new AbortController()};
+    sidebarReads.set(kind,entry);
+    entry.promise = readSidebarPage(kind,entry).then(payload => {
+      if (sidebarReads.get(kind)!==entry || syncSession()) return null;
+      if (!validSidebarPage(kind,payload)) {
+        sidebarReads.delete(kind);
+        return {code:payload?.code || -1};
+      }
+      const videos = Data.normalizeSidebarVideos(kind,payload);
+      entry.expiry = setTimeout(() => sidebarReads.delete(kind),10000);
+      return {code:0,videos};
+    }).catch(() => {
+      if (sidebarReads.get(kind)===entry) sidebarReads.delete(kind);
+      return null;
+    });
+    return entry.promise;
+  }
   function syncSession() {
     const token=csrfToken();
     if(token===watchLaterSession)return false;
@@ -496,6 +560,7 @@
     watchLaterSession=token;
     if(!initialized)return false;
     sessionVersion+=1;
+    resetSidebarPreview();
     invalidateWatchLaterState();
     watchLaterVideos=[];
     watchLaterBvids.clear();
@@ -556,7 +621,7 @@
     const base = Extract.extractWatch(document,currentVideoData());
     return { ...base, bvid:currentBvid(), aid:currentAid() };
   }
-  const callbacks={ canDecorateAuthor:()=>bridgeState.hydrated||!document.querySelector('#app'), loadMore, retryFeed, refreshCurrent, searchFavorites, toggleTheme,toggleVisualStyle,toggleSidebar,openSettings,bindPreview,showToast,beforeRender:()=>{disconnectInfiniteObserver();preview.destroy();},afterReconcile:()=>preview.prune(),followSpace,requestSearchSuggestions,requestSearchDefaultWord,requestSearchTrending,toggleWatchLater,isWatchLater,loadWatchLaterState:()=>!watchLaterStateLoaded&&csrfToken()?ensureWatchLaterState():null,playerAmbient:()=>settings.playerAmbient!==false,showWatchLaterQuick:()=>settings.watchLaterQuick!==false,showCardAuthor:()=>settings.showCardAuthor!==false,showCardMeta:()=>settings.showCardMeta!==false,openHomeRecommendationsInNewTab:()=>settings.openHomeRecommendationsInNewTab!==false,openWatchRecommendationsInNewTab:()=>settings.openWatchRecommendationsInNewTab===true };
+  const callbacks={ sidebarPreview, canDecorateAuthor:()=>bridgeState.hydrated||!document.querySelector('#app'), loadMore, retryFeed, refreshCurrent, searchFavorites, toggleTheme,toggleVisualStyle,toggleSidebar,openSettings,bindPreview,showToast,beforeRender:()=>{disconnectInfiniteObserver();preview.destroy();},afterReconcile:()=>preview.prune(),followSpace,requestSearchSuggestions,requestSearchDefaultWord,requestSearchTrending,toggleWatchLater,isWatchLater,loadWatchLaterState:()=>!watchLaterStateLoaded&&csrfToken()?ensureWatchLaterState():null,playerAmbient:()=>settings.playerAmbient!==false,playerVfiConfig:()=>({enabled:settings.playerVfi===true,mode:settings.playerVfiMode||'auto',targetFps:Number(settings.playerVfiTargetFps)||60,scale:settings.playerVfiScale||'auto',animeMode:settings.playerVfiAnimeMode===true,showHud:settings.playerVfiHud!==false}),showWatchLaterQuick:()=>settings.watchLaterQuick!==false,showCardAuthor:()=>settings.showCardAuthor!==false,showCardMeta:()=>settings.showCardMeta!==false,openHomeRecommendationsInNewTab:()=>settings.openHomeRecommendationsInNewTab!==false,openWatchRecommendationsInNewTab:()=>settings.openWatchRecommendationsInNewTab===true };
 
   function mergeUnique(existing, incoming, keyFn) {
     const out = Array.isArray(existing) ? existing.slice() : [];
@@ -631,6 +696,7 @@
   }
   function loadMoreHome() {
     if (!currentContext || currentContext.route !== 'home' || homeCategory()!=='all' || homeLoading || !homeHasMore) return;
+    homeAdvanceAt = window.scrollY || 0;
     homeLoading = true; shell.setLoading();
     requestApi('home',{ page:homePage + 1, append:true });
   }
@@ -686,7 +752,10 @@
     requestApi('space-relations',{mid,kind,page,append:true,nativeFirst:true});
   }
   function loadMore(feed){
-    if(refreshPending.size||failedRequests.has(feedType(feed)))return;
+    const type=feedType(feed);
+    // An optional home shelf can still be refreshing after the main feed
+    // has arrived. It does not own pagination of that feed.
+    if((refreshPending.size && (type!=='home'||refreshPending.has('home')))||failedRequests.has(type))return;
     if (feed === 'home') loadMoreHome();
     else if (feed === 'search') loadMoreSearch();
     else if (feed === 'dynamic') loadMoreDynamic();
@@ -694,15 +763,28 @@
     else if (feed === 'space') loadMoreSpace();
     else if (feed === 'space-relations') loadMoreSpaceRelations();
   }
+  function onHomeScroll() {
+    if (window.scrollY > homeAdvanceAt) setupInfiniteLoading();
+  }
+  function earlyHomeLoading() {
+    return settings.homeEarlyPagination!==false && !document.hidden && !window.navigator?.connection?.saveData;
+  }
   function setupInfiniteLoading() {
     disconnectInfiniteObserver();
     const root = shell.getRoot();
     const target = root && root.querySelector('[data-bt-feed]');
     if (!target || target.dataset.btManual==='true' || target.dataset.btLoading==='true' || target.dataset.btHasMore==='false' || typeof IntersectionObserver !== 'function') return;
+    // Expand the existing observer once the reader scrolls down. Do not
+    // request another page ahead on initial paint or after a short batch.
+    if (target.dataset.btFeed==='home' && document.hidden) return;
+    const early = target.dataset.btFeed==='home' && earlyHomeLoading();
+    const ahead = early && window.scrollY > homeAdvanceAt;
+    if (early && !ahead) addEventListener('scroll',onHomeScroll,{passive:true});
+    const margin = ahead ? Math.max(1500, Math.min(2600, Math.round(window.innerHeight * 2))) : 900;
     const observer = new IntersectionObserver((entries) => {
       if (infiniteObserver!==observer || !target.isConnected || !entries.some(entry => entry.isIntersecting)) return;
       loadMore(target.dataset.btFeed);
-    }, { root:null, rootMargin:'900px 0px', threshold:0.01 });
+    }, { root:null, rootMargin:margin+'px 0px', threshold:0.01 });
     infiniteObserver=observer;
     observer.observe(target);
   }
@@ -798,7 +880,9 @@
     let payload, pageAccountTrusted=false;
     const signal=routeController&&routeController.signal;
     try {
-      payload=await (takePrimedRead(type,params,signal)||ApiClient.request(type,sessionRead?sessionParams(params):params,{signal}));
+      payload=await (takePrimedRead(type,params,signal)||ApiClient.request(type,sessionRead?sessionParams(params):params,{
+        signal,reuseHomeCovers:type==='home'&&settings.homeReuseCovers!==false,
+      }));
       if(type==='watchlater'&&requestGeneration===generation&&(!signal||!signal.aborted)&&watchLaterToken===csrfToken())payload=await fallbackWatchLaterRead(payload);
       if(type==='account'&&hasBridge&&requestSessionToken&&requestSessionToken===csrfToken()&&
          requestGeneration===generation&&(!signal||!signal.aborted)&&!Data.normalizeAccount(payload)?.isLogin){
@@ -840,8 +924,19 @@
       else {
         homeError='';
         const list=Data.normalizeHome(payload);
-        if(params.append){const merged=mergeUnique(homeVideos,list,item=>item.bvid||item.href);homeVideos=merged.items;homePage=Math.max(homePage,Number(params.page||homePage));homeHasMore=homePage<50&&merged.added>0;}
-        else {homeVideos=list;homePage=Math.max(1,Number(params.page||1));homeHasMore=list.length>0;}
+        if(!params.append && settings.homeReuseCovers!==false) Extract.reuseHomeCovers(list,document);
+        if(params.append){
+          const merged=mergeUnique(homeVideos,list,item=>item.bvid||item.href);
+          if(earlyHomeLoading()){
+            // Start only the first row at low priority even beyond the
+            // browser's lazy-loading distance. Skip duplicates already shown.
+            for(const item of merged.items.slice(homeVideos.length,homeVideos.length+3))item.imagePriority='ahead';
+          }
+          homeVideos=merged.items;
+          homePage=Math.max(homePage,Number(params.page||homePage));
+          homeHasMore=homePage<50&&merged.added>0;
+        }
+        else {homeVideos=list;homeAdvanceAt=0;homePage=Math.max(1,Number(params.page||1));homeHasMore=list.length>0;}
       }
     }
     else if (type==='home-category') {
@@ -980,6 +1075,7 @@
     }
     if(type==='subscriptions')updateSidebarChrome();
     else if(currentContext.strategy==='replace'&&type!=='account'){
+      if(type==='dynamic')updateSidebarChrome();
       const immediate=type==='home'||type==='home-category'||type==='dynamic'||
         !params.append&&['search','watchlater','favorites','space-archives','space-relations'].includes(type)||
         type==='home-sections'&&homeCategory()!=='all';
@@ -1122,6 +1218,7 @@
       else if(currentContext&&currentContext.strategy==='adapt')nativeAdapter.updateChrome(chromeData(),callbacks);
       return;
     }
+    resetSidebarPreview();
     // Bilibili swaps video routes inside its mounted Vue app. Keep the native
     // player decoration and its DOM observers alive while that patch runs;
     // tearing them down here can leave the next player outside our layout.
@@ -1134,7 +1231,7 @@
     if(settings.enabled&&nextContext.strategy!=='passthrough')syncSession();
     sessionReloadPending=false;
     clearDomRefresh();
-    if(rerenderTimer){clearTimeout(rerenderTimer);rerenderTimer=null;}
+    cancelScheduledRender?.();
     generation+=1;resetSearchDetails(); apiSeq.clear(); refreshPending.clear();failedRequests.clear();refreshStatus=''; const myGeneration=generation;
     if(routeController)routeController.abort(); routeController=new AbortController();
     const previousMid=currentContext?.mid;
@@ -1170,19 +1267,25 @@
   function rerenderCurrentReplace(append=false,immediate=false) {
     const root=shell.getRoot();
     if(!currentContext||currentContext.strategy!=='replace'||!root)return;
-    if(rerenderTimer){
+    if(cancelScheduledRender){
       rerenderAppend=rerenderAppend&&append;
       if(!immediate)return;
-      clearTimeout(rerenderTimer);
+      cancelScheduledRender();
     }else rerenderAppend=append;
     const render=()=>{
-      rerenderTimer=null;
+      cancelScheduledRender=null;
       if(!currentContext||currentContext.strategy!=='replace'||!shell.getRoot())return;
-      shell.updateChrome(chromeData());renderReplace(currentContext,false,rerenderAppend);
+      renderReplace(currentContext,false,rerenderAppend);
     };
     // Render the main feed promptly so its covers can start loading.
     if(immediate||currentContext.route==='home'&&root.querySelector('.bt-skeleton-grid'))render();
-    else rerenderTimer=setTimeout(render,60);
+    else if(settings.fastFeedUpdates!==false && !document.hidden && typeof requestAnimationFrame==='function'){
+      const frame=requestAnimationFrame(render);
+      cancelScheduledRender=()=>{cancelAnimationFrame(frame);cancelScheduledRender=null;};
+    }else{
+      const timer=setTimeout(render,60);
+      cancelScheduledRender=()=>{clearTimeout(timer);cancelScheduledRender=null;};
+    }
   }
   function onBridgeMessage(event) {
     if(event.source!==window||!event.data||event.data.source!==BRIDGE)return;
@@ -1243,7 +1346,12 @@
     // Offer a refresh after a long absence without replacing the user's place
     // in a feed or issuing background polling requests.
     if(document.addEventListener)document.addEventListener('visibilitychange',()=>{
-      if(document.hidden){hiddenAt=Date.now();return;}
+      if(document.hidden){
+        hiddenAt=Date.now();resetSidebarPreview();
+        if(currentContext?.route==='home')disconnectInfiniteObserver();
+        return;
+      }
+      if(currentContext?.route==='home'&&settings.enabled)armInfiniteLoading();
       refreshWatchLaterOnResume(Boolean(hiddenAt));
       const stale=hiddenAt&&Date.now()-hiddenAt>=60000;hiddenAt=0;
       if(stale&&settings.enabled&&currentContext&&currentContext.strategy==='replace'&&!refreshPending.size){refreshStatus='stale';rerenderCurrentReplace();}
@@ -1253,6 +1361,7 @@
     applyStorageChange=changes=>{
       const sidebarChange=changes[SIDEBAR_CONTENT_KEY];
       if(sidebarChange){
+        resetSidebarPreview();
         sidebarHiddenItems=Array.isArray(sidebarChange.newValue)?sidebarChange.newValue:[];
         updateSidebarChrome();
       }
@@ -1267,6 +1376,11 @@
         mount('settings-change');return;
       }
       if(changed.includes('hideCommentDecorations'))syncCommentDecorations();
+      if(changed.includes('homeEarlyPagination')&&currentContext?.route==='home')armInfiniteLoading();
+      if(changed.some(key=>['sidebarHistoryPreview','sidebarDynamicPreview','sidebarCollapsed'].includes(key))){
+        resetSidebarPreview();
+        updateSidebarChrome();
+      }
       if(changed.includes('searchSuggestions'))updateSidebarChrome();
       if(changed.includes('hoverPreview')){
         if(settings.hoverPreview===false)preview.destroy();
@@ -1276,9 +1390,9 @@
         if(settings.showSubscriptions!==false&&!(currentContext.strategy==='adapt'&&Policy.nativeProfile(currentContext.route).compact))requestApi('subscriptions');
         updateSidebarChrome();
       }
-      if(changed.includes('sidebarCollapsed')&&currentContext?.strategy==='adapt')updateSidebarChrome();
       if(changed.includes('openWatchRecommendationsInNewTab')&&currentContext&&currentContext.strategy==='decorate')watch.updateRecommendationPreference();
       if(changed.includes('playerAmbient')&&currentContext&&currentContext.strategy==='decorate')watch.syncAmbient();
+      if(changed.some(k=>k.startsWith('playerVfi'))&&currentContext&&currentContext.strategy==='decorate')watch.syncInterpolator();
       if(currentContext&&currentContext.strategy==='replace'&&shell.getRoot()){
         if(changed.includes('sidebarCollapsed'))shell.setCollapsed(settings.sidebarCollapsed);
         const shelfKeys=['homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf'];

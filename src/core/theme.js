@@ -26,7 +26,7 @@
           // Only composite the old snapshot's opacity. Animating a viewport-
           // sized clip path keeps the expensive reveal active on high-DPI pages.
           html.animate({opacity:[1,0]},
-            {duration:180,easing:'ease-out',fill:'both',pseudoElement:'::view-transition-old(root)'});
+            {duration:260,easing:'cubic-bezier(.33,0,.24,1)',fill:'both',pseudoElement:'::view-transition-old(root)'});
         }).catch(()=>{try{transition.skipTransition();}catch{}});
         Promise.resolve(transition.finished).catch(()=>{}).finally(finish);
         return transition.finished.catch(()=>{});

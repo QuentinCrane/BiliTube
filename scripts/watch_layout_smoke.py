@@ -22,7 +22,7 @@ body{margin:0;font-family:Arial,sans-serif}.bili-header{height:64px}
 .video-info-container{height:90px}.video-info-container h1{font-size:24px;margin:12px 0}
 .video-info-detail-list{height:24px}.player-wrap{width:820px;height:460px}
 .bpx-player-primary-area{height:100%;display:flex;flex-direction:column}.bpx-player-video-wrap{flex:1;min-height:0;background:#000}
-.bpx-player-sending-area{flex:0 0 56px}.bpx-player-sending-bar{height:56px;background:var(--bt-bg)}video{display:block;width:100%;height:100%}
+.bpx-player-sending-area{flex:0 1 auto}.bpx-player-sending-bar{height:46px;background:var(--bt-bg)}video{display:block;width:100%;height:100%}
 .up-info-container{height:104px}.recommend-list-v1{margin-top:12px}
 .video-page-card-small{height:95px}.pic-box{position:relative;background:#b4c5ce}.card-box{display:flex}
 .pic-box .video-awesome-img{position:absolute;top:0;width:158px;height:89px}.b-img__inner{width:158px;height:89px}
@@ -88,15 +88,13 @@ def main():
                 video:background(document.querySelector('.bpx-player-video-wrap')),
                 radii:[host, document.querySelector('#bilibili-player'), host.querySelector('.bpx-player-container')]
                   .map(node => getComputedStyle(node).borderRadius),
-                corners:['::before','::after'].map(pseudo => {
-                  const s = getComputedStyle(host, pseudo);
-                  return [s.content, s.height, s.pointerEvents];
-                }),
+                overflow:getComputedStyle(host).overflow,
+                corners:['::before','::after'].map(pseudo => getComputedStyle(host, pseudo).content),
               };
             }""")
             assert surface['host'] == surface['bar'] == surface['page'] and surface['video'] == 'rgb(0, 0, 0)', surface
-            assert surface['radii'] == ['0px'] * 3, surface
-            assert surface['corners'] == [['""', '12px', 'none']] * 2, surface
+            assert surface['radii'] == ['12px','0px','0px'] and surface['overflow'] == 'hidden', surface
+            assert surface['corners'] == ['none'] * 2, surface
 
         def setup(width, theme='light'):
             page = context.new_page()
@@ -136,7 +134,7 @@ def main():
             if width <= 390:
                 action_rows = page.locator('.video-toolbar-left-main button').evaluate_all('nodes=>[...new Set(nodes.map(node=>node.getBoundingClientRect().top))]')
                 assert len(action_rows) == 1, (width, action_rows)
-            if width in (390, 1440):
+            if width in (320, 390, 1440):
                 toggle = page.locator('.bt-watch-author-row .bt-watch-danmaku')
                 bar = page.locator('.bpx-player-sending-bar')
                 page.evaluate("window.__sending=document.querySelector('.bpx-player-sending-bar')")
@@ -146,9 +144,10 @@ def main():
                 assert toggle.get_attribute('aria-expanded') == 'true'
                 assert bar.is_visible() and bar.locator('input').evaluate('el=>el===document.activeElement')
                 assert bar.evaluate('el=>el===window.__sending')
+                assert bar.bounding_box()['height'] == 56
                 assert abs(geometry(page)['player']['height'] - before['player']['height'] - 56) < .1
                 assert abs(page.locator('.bpx-player-video-wrap').bounding_box()['height'] - video_box['height']) < .1
-                assert page.locator('#playerWrap').evaluate("el=>getComputedStyle(el,'::after').bottom==='56px'")
+                assert page.locator('#playerWrap').evaluate("el=>getComputedStyle(el,'::after').bottom==='55px'")
                 toggle.click()
                 settle(page)
                 assert bar.is_hidden() and toggle.get_attribute('aria-expanded') == 'false'
@@ -267,6 +266,47 @@ def main():
                 same(before, geometry(page))
             assert page.evaluate("__native===document.querySelector('#native-video')&&__native.isConnected")
             results.append({'width': width, 'checks': 'player class rewrite / replacement stays above title; observer rebinds; late comments ordered; mini / wide / web exit restores geometry; native video retained'})
+            if width == 1440:
+                # BPX remembers the mode from which fullscreen was entered.
+                def screen(mode):
+                    page.evaluate("mode=>document.querySelector('#playerWrap .bpx-player-container').dataset.screen=mode", mode)
+                    settle(page)
+
+                screen('wide')
+                wide = geometry(page)
+                for mode in ('web', 'full'):
+                    screen(mode)
+                    assert page.locator('.bt-native-watch-player-host').count() == 0
+                    assert page.locator('#bilitube-watch-layer').is_hidden()
+                    screen('wide')
+                    assert page.locator('.bt-player-wide .bt-native-watch-player-host').count() == 1
+                    assert page.locator('#bilitube-watch-layer').is_visible()
+                    same(wide, geometry(page))
+                screen('web')
+                page.evaluate("""() => {
+                    const old = document.querySelector('#playerWrap'), host = document.createElement('div');
+                    host.id = old.id;
+                    host.append(...old.childNodes);
+                    old.replaceWith(host);
+                }""")
+                settle(page)
+                assert page.locator('#bilitube-watch-layer').is_hidden()
+                screen('wide')
+                same(wide, geometry(page))
+                # A replacement subtree arrives with data-screen already set.
+                page.evaluate("""() => {
+                    const old = document.querySelector('#playerWrap .bpx-player-container');
+                    const next = document.createElement('div');
+                    next.className = 'bpx-player-container';
+                    next.dataset.screen = 'normal';
+                    next.append(...old.childNodes);
+                    old.replaceWith(next);
+                }""")
+                settle(page)
+                assert not page.locator('html.bt-player-wide').count()
+                same(before, geometry(page))
+                assert page.evaluate("__native===document.querySelector('#native-video') && __native.isConnected")
+                results.append({'checks': 'fullscreen returns directly to wide, including across native host and BPX replacement'})
             page.evaluate('__watch.destroy()')
             settle(page)
             assert page.locator('.recommend-list-v1').is_visible()
