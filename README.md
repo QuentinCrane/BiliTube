@@ -2,13 +2,9 @@
 
 BiliTube 是一款适用于 Chrome 和 Edge 的 B 站桌面布局扩展。用常驻侧栏在推荐、动态和收藏之间切换，在双栏播放页边看视频边浏览相关推荐。画质、弹幕、分 P、点赞投币和评论继续使用 B 站原生组件。
 
-[安装](#安装) · [页面截图](#页面截图) · [0.13.3 更新](docs/RELEASE_NOTES.md) · [隐私说明](docs/PRIVACY.md)
+[安装](#安装) · [页面截图](#页面截图) · [更新日志](CHANGELOG.md) · [隐私说明](docs/PRIVACY.md)
 
 ![BiliTube 宣传图，展示 B 站推荐首页和双栏播放页。](docs/screenshots/cover.webp)
-
-## 0.13.3 更新
-
-评论区默认开启树状回复，沿头像连线就能看出谁在回复谁。修复了在播放列表中切换视频后仍显示上一位 UP 主信息的问题。[查看更新详情](docs/RELEASE_NOTES.md)
 
 ## 功能亮点
 
@@ -25,7 +21,7 @@ BiliTube 是一款适用于 Chrome 和 Edge 的 B 站桌面布局扩展。用常
 
 ## 安装
 
-当前源码版本为 **0.13.3**。Chrome 和 Edge 可直接加载扩展目录。
+Chrome 和 Edge 可直接加载扩展目录。
 
 1. 从 GitHub 仓库所需的分支选择 **Code → Download ZIP** 并解压，或用 Git 克隆仓库。
 2. 打开 `chrome://extensions` 或 `edge://extensions`，开启**开发者模式**。
@@ -52,7 +48,6 @@ BiliTube 是一款适用于 Chrome 和 Edge 的 B 站桌面布局扩展。用常
 | 设置、搜索历史和网站权限 | [隐私说明](docs/PRIVACY.md) |
 | 运行时、开发和打包 | [架构](docs/ARCHITECTURE.md) · [开发与构建](docs/BUILD_GUIDE.md) · [贡献指南](CONTRIBUTING.md) |
 | 测试与性能 | [测试指南](docs/TESTING.md) · [页面验收](PAGE_AUDIT.md) · [性能记录](docs/PERFORMANCE.md) |
-| 版本变化 | [0.13.3 发布说明](docs/RELEASE_NOTES.md) · [更新日志](CHANGELOG.md) |
 
 ## English
 
