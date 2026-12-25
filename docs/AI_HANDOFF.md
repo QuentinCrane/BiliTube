@@ -6,7 +6,7 @@
 
 - Project: BiliTube
 - Repository: `https://github.com/QuentinCrane/BiliTube`
-- Extension version: `0.13.2`
+- Extension version: `0.13.3`
 - Manifest: Manifest V3
 - Main branch: `main`
 - License: MIT
@@ -89,7 +89,7 @@ git diff --check
 - `docs/TESTING.md`：测试层级与人工验收；
 - `docs/PRIVACY.md`：权限和数据边界；
 - `docs/GITHUB_PUBLISHING.md`：公开仓库清单；
-- `docs/RELEASE_NOTES.md`：0.13.2 发布说明；
+- `docs/RELEASE_NOTES.md`：0.13.3 发布说明；
 - `docs/screenshots/`：README 宣传图、四张 Edge 实页截图和更新说明。
 
 ## Next recommended work

@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.13.3
+
+- 默认开启树状评论回复，支持整组或分支折叠，可在「设置 → 内容」中关闭。感谢 [@Voxeir](https://github.com/Voxeir) 提出 [#3](https://github.com/QuentinCrane/BiliTube/issues/3)。
+- 修复播放列表切换视频后 UP 主信息未及时更新的问题。
+
 ## 0.13.2
 
 - 普通模式更新深浅色配色，主题切换采用 260 毫秒淡出，减少切换时的样式计算。

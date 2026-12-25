@@ -92,17 +92,37 @@
       return out;
     }
 
+    let authorPanel = null, authorObserver = null;
+    function refreshCreator() {
+      if (!authorPanel?.isConnected || !callbacks.readCreator) return;
+      watchData.creator = callbacks.readCreator();
+      ensureAuthorRow();
+    }
+
     function mark(node, marker) {
       if (!node || !node.classList) return false;
       const added = !node.classList.contains(marker);
       if (added) node.classList.add(marker);
       marked.add(node);
+      // Native SPA navigation may hydrate the author after the URL changes.
+      if (marker === 'bt-native-watch-up' && node !== authorPanel && callbacks.readCreator && typeof MutationObserver === 'function') {
+        authorObserver?.disconnect();
+        authorPanel = node;
+        authorObserver = new MutationObserver(refreshCreator);
+        authorObserver.observe(node, { subtree:true, childList:true, characterData:true, attributes:true,
+          attributeFilter:['href','src','data-src','class','title'] });
+        watchData.creator = callbacks.readCreator();
+      }
       return added;
     }
 
     function unmark(node) {
       if (node?.classList) for (const { marker } of REGION_DEFS) node.classList.remove(marker);
       node?.style?.removeProperty?.(DETAIL_ROWS_PROPERTY);
+      if (node === authorPanel) {
+        authorObserver?.disconnect();
+        authorObserver = authorPanel = null;
+      }
       marked.delete(node);
     }
 

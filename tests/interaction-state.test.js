@@ -506,6 +506,35 @@ test('Watch hides comment decorations by default and restores them on request', 
   assert.equal(h.documentAttributes.has(marker), false);
 });
 
+test('threaded replies default on, toggle independently and leave native mode alone', async () => {
+  const url = 'https://www.bilibili.com/video/BVfirst/';
+  const h = appHarness(url);
+  const tree = 'data-bt-threaded-replies', ornaments = 'data-bt-hide-comment-decorations';
+  assert.equal(h.documentAttributes.has(tree), true);
+  const style='data-bt-threaded-bewly';
+  assert.equal(h.documentAttributes.has(style), false);
+  await h.changeSettings({threadedReplyStyle:'bewly'});
+  assert.equal(h.documentAttributes.has(style), true);
+  await h.changeSettings({threadedReplies:false, threadedReplyStyle:'bewly'});
+  assert.equal(h.documentAttributes.has(style), false);
+  await h.changeSettings({threadedReplies:true, threadedReplyStyle:'bewly'});
+  assert.equal(h.documentAttributes.has(style), true);
+  await h.changeSettings({threadedReplyStyle:'youtube'});
+  assert.equal(h.documentAttributes.has(style), false);
+  await h.changeSettings({hideCommentDecorations:false});
+  assert.equal(h.documentAttributes.has(tree), true);
+  await h.changeSettings({threadedReplies:false, hideCommentDecorations:true});
+  assert.equal(h.documentAttributes.has(tree), false);
+  assert.equal(h.documentAttributes.has(ornaments), true);
+  await h.changeSettings({threadedReplies:true});
+  await h.navigate(url + '?bilitube_native=1');
+  assert.equal(h.documentAttributes.has(tree), false);
+  await h.navigate(url);
+  assert.equal(h.documentAttributes.has(tree), true);
+  await h.changeSettings({enabled:false});
+  assert.equal(h.documentAttributes.has(tree), false);
+});
+
 test('an empty search route stays on its landing without issuing a search request', async () => {
   const h=appHarness('https://search.bilibili.com/all');
   assert.equal(h.latest().loading,false);

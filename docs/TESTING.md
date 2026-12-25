@@ -235,3 +235,13 @@ Limitations: 未验证项目
 普通视频页的播放器留白填充可运行 `python scripts/player_ambient_smoke.py`：隔离 Edge 夹具覆盖竖屏和超宽画面、视频帧与背景颜色跟随、原生控件命中、暂停与恢复、滚出视野、设置同步、帧不可绘制时的回退、无视频帧回调的兼容路径、视频替换和网页全屏。脚本需要 Python 的 Playwright 与 Pillow，截图写入 `output/player-ambient/`；真实页面的播放器兼容性仍需单独检查。
 
 `python scripts/player_ambient_benchmark.py --baseline-dir <旧版源码目录> --fps 30` 用 FFmpeg 生成本地视频，在相同 1920 × 1080 夹具中交替运行旧版和当前实现；`--fps 60` 测试 60 帧素材。结果包含更新频率、画布尺寸、回调时的采样间隔、丢帧与渲染线程耗时；若安装 `psutil` 还记录浏览器进程 CPU 时间。结果不等同于用户显卡的 GPU 占用或屏幕显示延迟。
+
+## 树状评论回复（Issue #3）
+
+打开 `tests/fixtures/comment-tree.html` 即可离线检查分支折叠。页面只包含示例评论，不请求站点、账号或媒体；连线和折叠直接加载生产脚本。自动回归使用 Python Playwright：
+
+```sh
+python scripts/test_comment_tree.py --browser "浏览器可执行文件路径"
+```
+
+检查 YouTube 默认多层连线、收起及展开整组回复、切换 Bewly 样式、已加载父子关系、不同分支、键盘展开/折叠、子分支状态恢复、分页新增回复、未加载父级、原生交互目标、关闭后的顺序还原及窄屏布局。扩展设置的端到端验收：在播放页打开评论，切换「设置 → 内容 → 树状评论回复」，观察已打开页面；切换「评论回复样式」，刷新设置后确认样式和开关选择保留。不要绕过游客登录提示，也不要在真实账号发送测试评论。

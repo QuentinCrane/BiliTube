@@ -26,7 +26,7 @@
       <a href="#search" data-i18n="search_section">搜索</a>
       <a href="#content" data-i18n="content">内容</a>
       <div class="settings-nav-divider"></div>
-      <p data-i18n="version_label">v0.13.2</p>
+      <p data-i18n="version_label">v0.13.3</p>
     </aside>
 
     <main class="settings">
@@ -194,6 +194,8 @@
         <div class="group-head"><h2 data-i18n="content">内容</h2><p data-i18n="content_desc">控制 BiliTube 对页面非核心内容的处理。</p></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="hide_ads">隐藏已识别广告位</strong><small data-i18n="hide_ads_desc">隐藏已识别的 B站广告卡和横幅，不影响普通推荐内容。</small></span><input id="hideAds" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="threaded_replies">树状评论回复</strong><small data-i18n="threaded_replies_desc">沿头像连线显示对话，可随时切回 B 站原生回复布局。</small></span><input id="threadedReplies" type="checkbox"></label>
+          <label class="row" id="threadedReplyStyleRow"><span><strong data-i18n="threaded_reply_style">评论回复样式</strong><small data-i18n="threaded_reply_style_desc">两种样式都按回复对象分层。YouTube 可收起整组，Bewly 可单独收起每个分支。</small></span><select id="threadedReplyStyle"><option value="youtube" data-i18n="threaded_reply_style_youtube">YouTube（默认）</option><option value="bewly" data-i18n="threaded_reply_style_bewly">Bewly · 树状分支</option></select></label>
           <label class="row"><span><strong data-i18n="hide_comment_decorations">隐藏评论区装饰</strong><small data-i18n="hide_comment_decorations_desc">隐藏大会员标识、等级图标、头像挂件和粉丝铭牌，并统一昵称颜色。</small></span><input id="hideCommentDecorations" type="checkbox"></label>
         </div>
       </section>

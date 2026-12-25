@@ -81,8 +81,8 @@
   }
   function extractWatch(doc = document, bridgeVideo = null) {
     const titleNode = queryFirst(doc, ['h1.video-title','h1[title]','.video-title h1','h1']);
-    const creatorAnchor = queryFirst(doc, ['.up-name a','a.up-name','a[href*="space.bilibili.com"][class*="name"]','.up-info-container a[href*="space.bilibili.com"]']);
-    const avatar = queryFirst(doc, ['.up-avatar img','.up-info-container img','a[href*="space.bilibili.com"] img']);
+    const creatorAnchor = queryFirst(doc, ['.up-name a','a.up-name','.up-info-container a[href*="space.bilibili.com"][class*="name"]','a[href*="space.bilibili.com"][class*="name"]','.up-info-container a[href*="space.bilibili.com"]']);
+    const avatar = queryFirst(doc, ['.up-avatar img','.up-info-container img','.up-panel-container img','a[href*="space.bilibili.com"] img']);
     const descNode = queryFirst(doc, ['.desc-info-text','.video-desc-container','.basic-desc-info','[class*="desc-info"]']);
     const statNode = queryFirst(doc, ['.view-text','.video-info-detail','.video-data','[class*="video-info"]']);
     const owner = bridgeVideo && bridgeVideo.owner || {};

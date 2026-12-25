@@ -46,7 +46,8 @@ test('Watch uses the latest theme while mounting and can recover after an unavai
     const classes = new Set(['bilitube-watch-preflight']);
     let next = 0;
     let layoutReady = false;
-    const element = () => ({
+    const element = (tag, cls, label) => ({
+      label, matches:()=>false, contains:()=>false, style:{setProperty(){}}, setAttribute(){}, replaceChildren(){this.children=[];},
       isConnected:true, dataset:{}, children:[],
       classList:{add(){}, remove(){}, contains:() => false},
       append(...nodes){this.children.push(...nodes);},
@@ -56,6 +57,9 @@ test('Watch uses the latest theme while mounting and can recover after an unavai
     });
     const native = new Map(['.video-container-v1','.video-container-v1 > .left-container',
       '.video-container-v1 > .right-container','#playerWrap','.video-info-container'].map(selector => [selector,element()]));
+    const panel = element();
+    native.set('.up-panel-container', panel);
+    let notifyAuthor, name = 'First';
     const doc = {
       body:element(),
       documentElement:{classList:{
@@ -68,7 +72,12 @@ test('Watch uses the latest theme while mounting and can recover after an unavai
       addEventListener(){}, removeEventListener(){},
     };
     const context = vm.createContext({
-      BiliTubeUI:{e:element,createTopbar:element},
+      MutationObserver:class {
+        constructor(fn){this.fn=fn;}
+        observe(node,options){if(node===panel && options.characterData) notifyAuthor=this.fn;}
+        disconnect(){if(this.fn===notifyAuthor) notifyAuthor=null;}
+      },
+      BiliTubeUI:{e:element,icon:element,createTopbar:element},
       setTimeout:fn => { timers.set(++next,fn); return next; },
       clearTimeout:id => timers.delete(id),
     });
@@ -79,7 +88,7 @@ test('Watch uses the latest theme while mounting and can recover after an unavai
       timers.delete(id);
       fn();
     };
-    assert.equal(watch.mount({bvid:'BVmissing'}, {}, 'light'), false);
+    assert.equal(watch.mount({bvid:'BVmissing'}, {readCreator:()=>({name})}, 'light'), false);
     if (initialTimesOut) {
       for (let tries=0; timers.size && tries<30; tries++) runNext();
       assert.equal(timers.size, 0);
@@ -92,7 +101,15 @@ test('Watch uses the latest theme while mounting and can recover after an unavai
     assert.equal(doc.body.children.length,1);
     assert.equal(doc.body.children[0].dataset.btTheme,'dark');
     assert.equal(classes.has('bt-watch-ready'),true);
+    const main = native.get('.video-container-v1 > .left-container');
+    watch.updateContext({bvid:'BVnext',creator:{name}});
+    assert.match(JSON.stringify(main.children),/First/);
+    name='Second';
+    notifyAuthor();
+    assert.match(JSON.stringify(main.children),/Second/);
+    assert.doesNotMatch(JSON.stringify(main.children),/First/);
     watch.destroy();
+    assert.equal(notifyAuthor,null);
     assert.equal(timers.size,0);
   }
 });

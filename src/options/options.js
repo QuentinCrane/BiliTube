@@ -7,10 +7,10 @@
   const defaults = {
     enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true,
     homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true,
-    playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
+    playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, threadedReplies:true, threadedReplyStyle:'youtube', openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
   };
-  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiMode','playerVfiTargetFps','playerVfiScale','playerVfiAnimeMode','playerVfiHud','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
-  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiAnimeMode','playerVfiHud','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
+  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiMode','playerVfiTargetFps','playerVfiScale','playerVfiAnimeMode','playerVfiHud','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','threadedReplies','threadedReplyStyle','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
+  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiAnimeMode','playerVfiHud','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','threadedReplies','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
   const sidebarPanel = document.getElementById('sidebarItems');
   const sidebarFields = new Map();
@@ -28,6 +28,12 @@
     fpsNode.disabled = !isFixed;
     if (fpsRow) fpsRow.classList.toggle('is-disabled', !isFixed);
   }
+  function syncReplyStyleState() {
+    const select = document.getElementById('threadedReplyStyle');
+    if (!select) return;
+    select.disabled = !document.getElementById('threadedReplies').checked;
+    document.getElementById('threadedReplyStyleRow')?.classList.toggle('is-disabled', select.disabled);
+  }
   function apply(settings) {
     for (const id of ids) {
       const node=document.getElementById(id); if(!node) continue;
@@ -39,6 +45,7 @@
       }
     }
     syncVfiTargetFpsState();
+    syncReplyStyleState();
   }
   function showSaveStatus(failed=Boolean(chrome.runtime.lastError)) {
     status.textContent = failed ? T('settings_save_failed','保存失败') : T('settings_saved','已保存，已打开的 Bilibili 页面会同步更新');
@@ -56,6 +63,7 @@
       node.value = String(value);
     } else value = node.value;
     if (id === 'playerVfiMode') syncVfiTargetFpsState();
+    if (id === 'threadedReplies') syncReplyStyleState();
     const patch = {[id]:value};
     pendingWrites.set(id, patch);
     const finish = failed => {

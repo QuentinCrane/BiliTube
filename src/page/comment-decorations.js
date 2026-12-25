@@ -2,11 +2,15 @@
   'use strict';
 
   const preference = 'data-bt-hide-comment-decorations';
+  const treePreference = 'data-bt-threaded-replies';
+  const stylePreference = 'data-bt-threaded-bewly';
+  const repliesTag = 'bili-comment-replies-renderer';
+  const replyTag = 'bili-comment-reply-renderer';
   const avatarDecoration = 'data-bt-comment-avatar-decoration';
   const list = 'bili-comments';
   const listScope = `${list},#commentapp,#comment-module,#comment-body,.commentapp,.comment-container,.bili-comment-container,.bb-comment`;
-  const renderers = ['bili-comment-renderer', 'bili-comment-reply-renderer'];
-  const branches = new Set([list, 'bili-comment-thread-renderer', 'bili-comment-replies-renderer', ...renderers]);
+  const renderers = ['bili-comment-renderer', replyTag];
+  const branches = new Set([list, 'bili-comment-thread-renderer', repliesTag, ...renderers]);
   const children = [...branches, 'bili-comment-user-info', 'bili-avatar'].filter(tag => tag !== list).join(',');
   const richEditor = 'bili-comment-rich-textarea';
   const editorChildren = new Map([
@@ -38,15 +42,274 @@
   let listObserver;
   let listScopes = [];
   let hideDecorations = false;
+  let threadedReplies = false;
+  let bewlyStyle = false;
   let fixEditor = false;
+
+  const treeRules = `
+    #expander-contents:has(> .bt-branches) { position: relative; display: flex; flex-direction: column; }
+    #expander-contents > bili-comment-reply-renderer[data-bt-reply] {
+      order: var(--bt-order); margin-left: var(--bt-indent); min-width: 0;
+    }
+    #expander-footer { order: 9999; }
+    #expander-contents > [data-bt-folded] { display: none !important; }
+    .bt-branches {
+      position: absolute; inset: 0; pointer-events: none;
+      color: var(--bt-border-strong, var(--line_regular, #adb0bb));
+      --bt-branch-width: 2px; --bt-branch-radius: 12px;
+    }
+    .bt-branches > i {
+      position: absolute; box-sizing: border-box; border-left: var(--bt-branch-width) solid;
+    }
+    .bt-branches > .elbow { border-bottom: var(--bt-branch-width) solid; border-bottom-left-radius: var(--bt-branch-radius); }
+    .bt-branches > button {
+      position: absolute; transform: translate(-50%, -50%); width: 24px; height: 24px;
+      display: grid; place-items: center; background: transparent; border: 0; padding: 0;
+      cursor: pointer; pointer-events: auto; color: inherit;
+    }
+    .bt-branches > button::before {
+      content: '−'; box-sizing: border-box; width: 14px; height: 14px;
+      border: 2px solid; border-radius: 50%; font: bold 13px/10px Arial;
+      background: var(--bt-bg, var(--bg1, white));
+    }
+    .bt-branches > button[aria-expanded=false]::before { content: '+'; }
+    .bt-branches > button:is(:hover, :focus-visible) { color: var(--bt-accent, #00aeec); }
+    .bt-branches[data-style=bewly] {
+      color: color-mix(in srgb, var(--bt-border-strong, var(--line_regular, #adb0bb)) 74%, var(--bt-accent, #00aeec) 26%);
+      --bt-branch-width: 1.5px; --bt-branch-radius: 9px;
+    }
+    .bt-branches[data-style=bewly] > button::before {
+      width: 15px; height: 15px; border: 1.5px solid; font: 600 13px/11px Arial;
+    }
+    .bt-branches[data-style=bewly] > button:is(:hover,:focus-visible)::before {
+      background: color-mix(in srgb, var(--bt-bg, var(--bg1, white)) 89%, var(--bt-accent, #00aeec));
+    }
+    .bt-thread-toggle {
+      order: 10000; align-self: flex-start; border: 0; padding: 6px 12px;
+      border-radius: 100px; background: transparent; color: var(--text1, var(--bt-text, #202124));
+      font: inherit; font-size: 13px; font-weight: 600; line-height: 20px; cursor: pointer; display: inline-flex; align-items: center; gap: 7px;
+    }
+    .bt-thread-toggle[hidden] { display: none; }
+    .bt-thread-toggle:is(:hover,:focus-visible) { background: var(--graph_bg_regular, rgba(128,128,128,.13)); }
+    .bt-thread-toggle::after { content: ''; border-right: 1.6px solid; border-bottom: 1.6px solid;
+      width: 7px; height: 7px; transform: rotate(225deg); margin-top: 4px; }
+    .bt-thread-toggle[aria-expanded=false]::after { transform: rotate(45deg); margin-top: -4px; }
+  `;
+
+  // Only link parents on the current page. Native rows stay in Lit's DOM order
+  // so pagination, reactions and the reply editor keep their original targets.
+  function replyTree(rows, comment) {
+    const nodes = rows.map(host => ({
+      host, id: String(host.data?.rpid_str || host.data?.rpid || ''),
+      parentId: String(host.data?.parent_str || host.data?.parent || ''), children: [],
+    }));
+    const byId = new Map(nodes.filter(node => node.id).map(node => [node.id, node]));
+    const top = { host: comment, id: 'root', children: [] };
+    for (const node of nodes) {
+      const parent = byId.get(node.parentId);
+      let ancestor = parent;
+      while (ancestor && ancestor !== node) ancestor = ancestor.parent;
+      node.parent = parent && parent.id && ancestor !== node ? parent : top;
+      node.parent.children.push(node);
+    }
+    return top;
+  }
+
+  function observeReplyTree(root) {
+    const thread = root.host.getRootNode();
+    const layer = document.createElement('div');
+    layer.className = 'bt-branches';
+    layer.dataset.style = bewlyStyle ? 'bewly' : 'youtube';
+    // Restore native rich text when the tree is disabled or a row is reused.
+    const prefixes = new Map();
+    function restorePrefix(row) {
+      const saved = prefixes.get(row);
+      if (!saved) return;
+      for (const [node, value] of saved.hidden) node.hidden = value;
+      if (saved.text.data === saved.body) saved.text.data = saved.original;
+      prefixes.delete(row);
+    }
+
+    function syncPrefix(row, parent) {
+      const rich = row.shadowRoot?.querySelector('bili-rich-text')?.shadowRoot;
+      if (rich) changes.observe(rich, { childList: true, subtree: true, characterData: true });
+      const content = rich?.querySelector('#contents');
+      const mention = content?.querySelector(':scope > a[data-type="mention"]');
+      const saved = prefixes.get(row);
+      const name = parent?.data?.member?.uname;
+      if (saved && saved.name === name && saved.mention === mention && content.contains(saved.text)
+          && saved.text.data === saved.body) return;
+      restorePrefix(row);
+      if (!name || mention?.textContent.trim() !== '@' + name) return;
+      const label = mention.previousElementSibling;
+      const text = mention.nextElementSibling?.firstChild;
+      if (label !== content.firstElementChild || label?.textContent.trim() !== '回复'
+          || text?.nodeType !== Node.TEXT_NODE || !/^\s*[:：]/.test(text.data)) return;
+      const body = text.data.replace(/^\s*[:：]\s*/, '');
+      const hidden = [label, mention].map(node => [node, node.hidden]);
+      prefixes.set(row, { name, mention, hidden, text, original: text.data, body });
+      label.hidden = mention.hidden = true;
+      text.data = body;
+    }
+    const threadToggle = document.createElement('button');
+    threadToggle.type = 'button';
+    threadToggle.className = 'bt-thread-toggle';
+    threadToggle.addEventListener('click', event => {
+      event.stopPropagation();
+      if (collapsed.has('root')) collapsed.delete('root');
+      else collapsed.add('root');
+      schedule();
+    });
+    const collapsed = new Set();
+    const buttons = new Map();
+    const observed = new Set();
+    let rootId;
+    let frame;
+    const schedule = () => { frame ||= requestAnimationFrame(render); };
+    const resize = new ResizeObserver(schedule);
+    const changes = new MutationObserver(records => {
+      if (records.some(record => !layer.contains(record.target) && !threadToggle.contains(record.target))) schedule();
+    });
+    changes.observe(root, { childList: true, subtree: true, characterData: true });
+
+    function line(x, y, width, height) {
+      const el = document.createElement('i');
+      if (width > 0) el.className = 'elbow';
+      el.style.cssText = `left:${x - 1}px;top:${y}px;width:${Math.max(0, width)}px;height:${Math.max(0, height)}px`;
+      layer.append(el);
+    }
+
+    function toggleButton(node, x, y) {
+      const { id } = node;
+      let button = buttons.get(id);
+      if (!button) {
+        button = document.createElement('button');
+        button.type = 'button';
+        button.addEventListener('click', event => {
+          event.stopPropagation();
+          if (collapsed.has(id)) collapsed.delete(id);
+          else collapsed.add(id);
+          schedule();
+        });
+        buttons.set(id, button);
+        layer.append(button);
+      }
+      const open = !collapsed.has(id);
+      const name = node.host.data?.member?.uname || '';
+      button.title = navigator.language.startsWith('zh')
+        ? (open ? '收起' : '展开') + (name ? name + '的' : '') + '回复'
+        : (open ? 'Collapse' : 'Expand') + ' replies' + (name ? ' to ' + name : '');
+      button.setAttribute('aria-label', button.title);
+      button.setAttribute('aria-expanded', String(open));
+      button.style.cssText = `left:${x}px;top:${y}px`;
+    }
+
+    function render() {
+      frame = 0;
+      const contents = root.querySelector('#expander-contents');
+      const comment = thread.querySelector('bili-comment-renderer');
+      if (!contents || !comment) return;
+      const nextId = String(comment.data?.rpid_str || comment.data?.rpid || '');
+      if (rootId !== nextId) { collapsed.clear(); rootId = nextId; }
+      const rows = [...contents.querySelectorAll(':scope > ' + replyTag)];
+      // Drop observations of rich-text roots left behind by native pagination.
+      changes.disconnect();
+      changes.observe(root, { childList: true, subtree: true, characterData: true });
+      const targets = new Set([contents, comment, ...rows]);
+      for (const target of observed) {
+        if (!targets.has(target)) { restorePrefix(target); resize.unobserve(target); observed.delete(target); }
+      }
+      for (const target of targets) {
+        if (!observed.has(target)) { resize.observe(target); observed.add(target); }
+      }
+      if (layer.parentNode !== contents) contents.append(layer);
+      const top = replyTree(rows, comment);
+      const visible = [];
+      let order = 0;
+      function layout(node, depth, hidden) {
+        if (node !== top) {
+          const row = node.host;
+          syncPrefix(row, node.parent !== top ? node.parent.host : null);
+          row.toggleAttribute('data-bt-reply', true);
+          row.toggleAttribute('data-bt-folded', hidden);
+          row.style.setProperty('--bt-order', ++order);
+          row.style.setProperty('--bt-indent', `min(${depth * 32}px, ${depth * 7}%, 45%)`);
+        }
+        if (!hidden) visible.push(node);
+        for (const child of node.children) layout(child, depth + 1, hidden || collapsed.has(node.id));
+      }
+      layout(top, -1, false);
+      if (!bewlyStyle) {
+        if (threadToggle.parentNode !== contents) contents.append(threadToggle);
+        const open = !collapsed.has(top.id);
+        threadToggle.hidden = rows.length === 0;
+        threadToggle.setAttribute('aria-expanded', String(open));
+        const label = navigator.language.startsWith('zh')
+          ? (open ? '收起回复' : '展开回复') : (open ? 'Hide replies' : 'Show replies');
+        if (threadToggle.textContent !== label) threadToggle.textContent = label;
+      }
+      contents.querySelector('#expander-footer')?.toggleAttribute('data-bt-folded', collapsed.has(top.id));
+
+      // Measure the actual avatar centers after wrapping, scaling and image loads.
+      const origin = contents.getBoundingClientRect();
+      for (const node of visible) {
+        const shadow = node.host.shadowRoot;
+        const avatar = shadow?.querySelector('#user-avatar')?.getBoundingClientRect();
+        if (!avatar?.width) continue;
+        const footer = shadow.querySelector('#footer')?.getBoundingClientRect();
+        node.x = avatar.left + avatar.width / 2 - origin.left;
+        node.left = avatar.left - origin.left;
+        node.y = avatar.top + avatar.height / 2 - origin.top;
+        node.start = avatar.bottom - origin.top;
+        node.toggle = Math.max(node.start + 9, footer ? footer.top + footer.height / 2 - origin.top : node.start + 16);
+      }
+      for (const old of layer.querySelectorAll('i')) old.remove();
+      const active = new Set();
+      for (const node of visible) {
+        if (!node.children.length || node.x == null) continue;
+        active.add(node.id);
+        const children = node.children.filter(child => child.x != null);
+        const toggle = node === top && !bewlyStyle ? threadToggle.getBoundingClientRect() : null;
+        const toggleY = toggle && toggle.top + toggle.height / 2 - origin.top;
+        const end = toggle ? toggleY - 12 : children.length ? children.at(-1).y - 12 : node.toggle;
+        line(node.x, node.start, 0, end - node.start);
+        if (toggle) line(node.x, toggleY - 12, toggle.left - origin.left - node.x, 13);
+        for (const child of children) {
+          // At the narrow-screen indent limit, stop above the avatar instead of crossing it.
+          const width = child.left - node.x + 1;
+          if (width > 0) line(node.x, child.y - 12, width, 13);
+        }
+        if (bewlyStyle) toggleButton(node, node.x, node.toggle);
+      }
+      for (const [id, button] of buttons) {
+        if (!active.has(id)) { button.remove(); buttons.delete(id); }
+      }
+    }
+    schedule();
+    return () => {
+      changes.disconnect();
+      for (const row of prefixes.keys()) restorePrefix(row);
+      resize.disconnect();
+      cancelAnimationFrame(frame);
+      layer.remove();
+      threadToggle.remove();
+      for (const el of root.querySelectorAll('[data-bt-reply], [data-bt-folded]')) {
+        el.removeAttribute('data-bt-reply');
+        el.removeAttribute('data-bt-folded');
+        el.style.removeProperty('--bt-order');
+        el.style.removeProperty('--bt-indent');
+      }
+    };
+  }
 
   function visit(scope, selector) {
     if (scope.matches?.(selector)) connect(scope);
     for (const host of scope.querySelectorAll(selector)) connect(host);
   }
 
-  function release(root, { observer, sheet }) {
+  function release(root, { observer, sheet, releaseTree }) {
     observer?.disconnect();
+    releaseTree?.();
     if (sheet) root.adoptedStyleSheets = root.adoptedStyleSheets.filter(item => item !== sheet);
     if (root.host.localName === 'bili-avatar') {
       for (const layer of root.querySelectorAll(`[${avatarDecoration}]`)) layer.removeAttribute(avatarDecoration);
@@ -124,10 +387,12 @@
     if (roots.has(root)) return;
 
     let sheet;
-    if (rules[tag]) {
+    const css = threadedReplies && tag === repliesTag ? treeRules :
+      (hideDecorations || tag === richEditor) && rules[tag];
+    if (css) {
       if (!sheets.has(tag)) {
         const newSheet = new CSSStyleSheet();
-        newSheet.replaceSync(rules[tag]);
+        newSheet.replaceSync(css);
         sheets.set(tag, newSheet);
       }
       sheet = sheets.get(tag);
@@ -135,10 +400,13 @@
     }
     const selector = [
       hideDecorations && branches.has(tag) ? children : '',
+      threadedReplies && !hideDecorations && branches.has(tag) && tag !== repliesTag
+        ? 'bili-comment-thread-renderer,bili-comment-renderer,' + repliesTag : '',
       fixEditor ? editorChildren.get(tag) : '',
     ].filter(Boolean).join(',');
     const entry = { sheet, selector };
     roots.set(root, entry);
+    if (threadedReplies && tag === repliesTag) entry.releaseTree = observeReplyTree(root);
     if (selector) {
       entry.observer = observeHosts(root, selector);
       visit(root, selector);
@@ -178,14 +446,18 @@
   function sync() {
     const html = document.documentElement;
     const decorationsEnabled = html.hasAttribute(preference);
+    const treeEnabled = html.hasAttribute(treePreference);
+    const nextBewly = html.hasAttribute(stylePreference);
     const editorEnabled = html.classList.contains('bt-watch-decorated');
-    if (hideDecorations === decorationsEnabled && fixEditor === editorEnabled) return;
+    if (hideDecorations === decorationsEnabled && fixEditor === editorEnabled && threadedReplies === treeEnabled && bewlyStyle === nextBewly) return;
     hideDecorations = decorationsEnabled;
+    threadedReplies = treeEnabled;
+    bewlyStyle = nextBewly;
     fixEditor = editorEnabled;
     listObserver?.disconnect();
     for (const [root, entry] of roots) release(root, entry);
     listScopes = [];
-    if (hideDecorations || fixEditor) {
+    if (hideDecorations || fixEditor || threadedReplies) {
       listObserver = new MutationObserver(onListsChanged);
       observeLists();
     } else {
@@ -193,6 +465,6 @@
     }
   }
 
-  new MutationObserver(sync).observe(document.documentElement, { attributeFilter: [preference, 'class'] });
+  new MutationObserver(sync).observe(document.documentElement, { attributeFilter: [preference, treePreference, stylePreference, 'class'] });
   sync();
 })();
