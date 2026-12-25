@@ -15,7 +15,7 @@
   }
   const initialSearchContext=location.hostname==='search.bilibili.com'?searchContext():null;
   let initialHomeHref='';
-  if(location.pathname==='/'&&/^(?:www\.)?bilibili\.com$/.test(location.hostname)){
+  if((location.pathname==='/'||location.pathname==='/index.html')&&/^(?:www\.)?bilibili\.com$/.test(location.hostname)){
     const homeParams=new URLSearchParams(location.search);
     if((homeParams.get('bilitube_category')||'all')==='all'&&homeParams.get('bilitube_native')!=='1')initialHomeHref=location.href;
   }

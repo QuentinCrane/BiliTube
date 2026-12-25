@@ -901,6 +901,7 @@ html.bt-density-compact .bt-main[data-route="home"]>:is(.bt-home-grid,.bt-skelet
 .bt-main[data-route="home"] .bt-thumb-image{filter:none;transform:none;transition:none}
 .bt-main[data-route="home"] .bt-thumb-progress-shimmer{transition:none}
 .bt-page-tools{min-height:36px;margin-bottom:4px}
+.bt-page-tools + .bt-channel-hero{margin-block-start:8px}
 .bt-icon-button,.bt-top-icon{transition:background-color .18s var(--bt-ease-emphasized),transform .18s var(--bt-ease-emphasized)}
 .bt-icon-button:active,.bt-top-icon:active{transform:scale(.9)}
 .bt-subscribe{background:var(--bt-text-primary);color:var(--bt-surface);border-radius:18px;padding-inline:18px;transition:transform .18s var(--bt-ease-emphasized),background-color .18s var(--bt-ease-emphasized)}
