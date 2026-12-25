@@ -5,12 +5,12 @@
   const T = (key, fallback, substitutions) => I18n && typeof I18n.t === 'function' ? I18n.t(key, fallback, substitutions) : fallback;
   if (I18n && typeof I18n.apply === 'function') I18n.apply(document);
   const defaults = {
-    enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true,
+    enabled:true, glassMode:false, theme:'system', accentColor:'', replyLineColor:'', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true,
     homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true,
-    playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, threadedReplies:true, threadedReplyStyle:'youtube', openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
+    playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, threadedReplies:true, threadedReplyStyle:'youtube', replyPaging:'pages', openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false,
   };
-  const ids = ['enabled','glassMode','theme','density','motionMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiMode','playerVfiTargetFps','playerVfiScale','playerVfiAnimeMode','playerVfiHud','hoverPreview','hoverPreviewDelay','watchLaterQuick','watchActionCounts','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','threadedReplies','threadedReplyStyle','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab'];
-  const checkboxIds = new Set(['enabled','glassMode','showCardAuthor','showCardMeta','sidebarCollapsed','showSubscriptions','sidebarHistoryPreview','sidebarDynamicPreview','depthMotion','fastFeedUpdates','homeReuseCovers','homeEarlyPagination','homeFollowedShelf','homeLiveShelf','homeBangumiShelf','homePopularShelf','playerAmbient','playerVfi','playerVfiAnimeMode','playerVfiHud','hoverPreview','watchLaterQuick','showWatchOperatorCards','searchSuggestions','hideAds','hideCommentDecorations','threadedReplies','openHomeRecommendationsInNewTab','openWatchRecommendationsInNewTab']);
+  const ids = Object.keys(defaults);
+  const checkboxIds = new Set(ids.filter(id => typeof defaults[id] === 'boolean'));
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
   const sidebarPanel = document.getElementById('sidebarItems');
   const sidebarFields = new Map();
@@ -19,6 +19,74 @@
   const status = document.getElementById('status');
   const pendingSidebarWrites = new Map();
   let statusTimer, settingsRevision=0, sidebarRevision=0, savedSidebarItems=[];
+  const Theme = window.BiliTubeTheme;
+  const systemTheme = window.matchMedia?.('(prefers-color-scheme: dark)');
+  const colorFields = [];
+  const presets = ['#009bdb', '#7367ef', '#d85892', '#e07733', '#139b81'];
+  function renderAppearance(preview = {}) {
+    if (!Theme || !systemTheme) return;
+    const html = document.documentElement;
+    const theme = Theme.resolve(document.getElementById('theme').value, systemTheme.matches);
+    html.dataset.btTheme = theme;
+    html.classList.toggle('compact', document.getElementById('density').value === 'compact');
+    html.classList.toggle('bewly', document.getElementById('threadedReplyStyle').value === 'bewly');
+    const colors = {};
+    for (const { field, reset, swatches, picker, hex } of colorFields) {
+      const raw = preview[field.id] ?? field.value;
+      const value = Theme.isColor(raw) ? raw.toLowerCase() : '';
+      colors[field.id] = value;
+      reset.setAttribute('aria-pressed', String(!value));
+      for (const swatch of swatches) swatch.setAttribute('aria-pressed', String(swatch.value === value));
+      if (document.activeElement !== hex) hex.value = value;
+      if (document.activeElement !== picker) picker.value = value || colors.accentColor || presets[0];
+    }
+    Theme.applyColors(html, colors, theme);
+  }
+  systemTheme?.addEventListener('change', () => renderAppearance());
+  for (const group of document.querySelectorAll('.colors')) {
+    const field = group.querySelector('input');
+    const reset = group.querySelector('button');
+    const picker = document.createElement('input');
+    const hex = document.createElement('input');
+    const label = document.getElementById(group.getAttribute('aria-labelledby')).textContent;
+    function choose(value) {
+      field.value = value;
+      field.dispatchEvent(new Event('change'));
+    }
+    reset.addEventListener('click', () => choose(''));
+    const swatches = presets.map(value => {
+      const swatch = document.createElement('button');
+      swatch.type = 'button';
+      swatch.className = 'swatch';
+      swatch.value = swatch.title = value;
+      swatch.setAttribute('aria-label', label + ' ' + value);
+      swatch.style.backgroundColor = value;
+      swatch.addEventListener('click', () => choose(value));
+      group.append(swatch);
+      return swatch;
+    });
+    picker.type = 'color';
+    picker.title = T('custom_color','自定义颜色');
+    picker.setAttribute('aria-label', label + ' · ' + picker.title);
+    picker.addEventListener('input', () => renderAppearance({[field.id]:picker.value}));
+    picker.addEventListener('change', () => choose(picker.value));
+    hex.type = 'text';
+    hex.maxLength = 7;
+    hex.placeholder = '#RRGGBB';
+    hex.spellcheck = false;
+    hex.setAttribute('aria-label', label + ' HEX');
+    hex.addEventListener('keydown', event => {
+      if (event.key === 'Escape') hex.value = field.value;
+      if (event.key === 'Enter' || event.key === 'Escape') hex.blur();
+    });
+    hex.addEventListener('change', () => {
+      const value = hex.value.trim().replace(/^#?/, '#').toLowerCase();
+      if (value === '#' || Theme.isColor(value)) choose(value === '#' ? '' : value);
+      hex.value = field.value;
+    });
+    group.append(picker, hex);
+    colorFields.push({field, reset, swatches, picker, hex});
+  }
   function syncVfiTargetFpsState() {
     const modeNode = document.getElementById('playerVfiMode');
     const fpsNode = document.getElementById('playerVfiTargetFps');
@@ -26,13 +94,17 @@
     if (!modeNode || !fpsNode) return;
     const isFixed = modeNode.value === 'fixed';
     fpsNode.disabled = !isFixed;
-    if (fpsRow) fpsRow.classList.toggle('is-disabled', !isFixed);
+    if (fpsRow) fpsRow.hidden = !isFixed;
   }
   function syncReplyStyleState() {
     const select = document.getElementById('threadedReplyStyle');
     if (!select) return;
     select.disabled = !document.getElementById('threadedReplies').checked;
-    document.getElementById('threadedReplyStyleRow')?.classList.toggle('is-disabled', select.disabled);
+    document.getElementById('replyPaging').disabled = select.disabled;
+    document.getElementById('threadedReplyStyleRow').hidden = select.disabled;
+    document.getElementById('replyPagingRow').hidden = select.disabled;
+    document.getElementById('replyLineColorRow').hidden = select.disabled;
+    document.getElementById('replyPreview').hidden = select.disabled;
   }
   function apply(settings) {
     for (const id of ids) {
@@ -46,6 +118,8 @@
     }
     syncVfiTargetFpsState();
     syncReplyStyleState();
+    document.getElementById('previewDelayRow').hidden = !document.getElementById('hoverPreview').checked;
+    renderAppearance();
   }
   function showSaveStatus(failed=Boolean(chrome.runtime.lastError)) {
     status.textContent = failed ? T('settings_save_failed','保存失败') : T('settings_saved','已保存，已打开的 Bilibili 页面会同步更新');
@@ -64,6 +138,8 @@
     } else value = node.value;
     if (id === 'playerVfiMode') syncVfiTargetFpsState();
     if (id === 'threadedReplies') syncReplyStyleState();
+    if (id === 'hoverPreview') document.getElementById('previewDelayRow').hidden = !value;
+    if (['theme','density','threadedReplyStyle','accentColor','replyLineColor'].includes(id)) renderAppearance();
     const patch = {[id]:value};
     pendingWrites.set(id, patch);
     const finish = failed => {
@@ -173,17 +249,66 @@
   for (const id of ids) document.getElementById(id).addEventListener('change', save);
 
   const navLinks = Array.from(document.querySelectorAll('.settings-nav a[href^="#"]'));
-  const navSections = navLinks.map(link => document.querySelector(link.getAttribute('href'))).filter(Boolean);
-  function syncNav() {
-    if (!navLinks.length) return;
-    const y = window.scrollY + 100;
-    let active = navSections[0] || null;
-    for (const section of navSections) if (section.offsetTop <= y) active = section;
-    navLinks.forEach(link => link.classList.toggle('is-active', active && link.getAttribute('href') === `#${active.id}`));
+  if (navLinks.length) {
+    const search = document.getElementById('settingsSearch');
+    const groups = [...document.querySelectorAll('.settings > .group')];
+    const categories = { interaction:'appearance', cards:'home', search:'navigation' };
+    const category = id => categories[id] || id;
+    const openBeforeSearch = new Map();
+    function showSettings() {
+      const query = search.value.trim().toLowerCase();
+      document.getElementById('replyPreview').classList.toggle('filtered', Boolean(query));
+      const matches = node => node.textContent.toLowerCase().includes(query);
+      const target = groups.find(group => group.id === location.hash.slice(1)) || groups[0];
+      for (const link of navLinks) {
+        const active = !query && link.hash === '#' + category(target.id);
+        link.classList.toggle('is-active', active);
+        if (active) link.setAttribute('aria-current','page');
+        else link.removeAttribute('aria-current');
+      }
+      for (const group of groups) {
+        const whole = !query || matches(group.querySelector('h2'));
+        for (const card of group.querySelectorAll('.card')) {
+          const advanced = card.matches('details');
+          const sidebar = card.querySelector('.sidebar-customize');
+          const showSidebar = sidebar && (whole || matches(sidebar));
+          if (sidebar) sidebar.classList.toggle('filtered', !showSidebar);
+          let visible = whole || showSidebar || (advanced && matches(card));
+          for (const row of card.querySelectorAll('.row')) {
+            const show = whole || advanced || matches(row) ||
+              (row.querySelector('#threadedReplies') && matches(card)) ||
+              (row.querySelector('#hoverPreview') && matches(document.getElementById('previewDelayRow')));
+            row.classList.toggle('filtered', !show);
+            if (show && !advanced) visible = true;
+          }
+          card.hidden = !visible;
+        }
+        group.hidden = query ? !group.querySelector('.card:not([hidden])') : category(group.id) !== category(target.id);
+      }
+      for (const detail of document.querySelectorAll('.settings details')) {
+        if (query) {
+          if (!openBeforeSearch.has(detail)) openBeforeSearch.set(detail, detail.open);
+          detail.open = matches(detail);
+        } else if (openBeforeSearch.has(detail)) {
+          detail.open = openBeforeSearch.get(detail);
+          openBeforeSearch.delete(detail);
+        }
+      }
+      document.getElementById('settingsEmpty').hidden = groups.some(group => !group.hidden);
+      window.scrollTo({top:0, behavior:'instant'});
+    }
+    function navigate() {
+      search.value = '';
+      showSettings();
+      document.querySelector('.settings-nav .is-active')?.scrollIntoView({block:'nearest',inline:'nearest'});
+    }
+    search.addEventListener('input', showSettings);
+    for (const link of navLinks) link.addEventListener('click', event => {
+      if (link.hash === location.hash) { event.preventDefault(); navigate(); }
+    });
+    window.addEventListener('hashchange', navigate);
+    navigate();
   }
-  window.addEventListener('scroll', syncNav, { passive:true });
-  navLinks.forEach(link => link.addEventListener('click', () => setTimeout(syncNav, 0)));
-  syncNav();
 
   // VFI WebGPU hardware probe & model cache manager
   const VfiStore = window.BiliTubeVfiModelStore;

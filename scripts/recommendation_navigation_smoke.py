@@ -40,7 +40,7 @@ def main():
                 # Existing installations may have the old shared setting enabled.
                 worker.evaluate("() => chrome.storage.local.set({bilitubeCoreSettings:{openRecommendationsInNewTab:true}})")
                 options = context.new_page()
-                options.goto(f'chrome-extension://{urlsplit(worker.url).netloc}/src/options/options.html', wait_until='load')
+                options.goto(f'chrome-extension://{urlsplit(worker.url).netloc}/src/options/options.html#navigation', wait_until='load')
                 home_setting = options.locator('#openHomeRecommendationsInNewTab')
                 watch_setting = options.locator('#openWatchRecommendationsInNewTab')
                 expect(home_setting).to_be_checked()

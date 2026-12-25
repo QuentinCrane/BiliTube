@@ -28,7 +28,7 @@
   const SIDEBAR_CONTENT_KEY = 'bilitubeSidebarHiddenItems';
   const WATCH_LATER_UPDATED_KEY = 'bilitubeWatchLaterUpdated';
   const watchLaterClientId = globalThis.crypto?.randomUUID?.() || `${Date.now()}-${Math.random()}`;
-  const defaults = { enabled:true, glassMode:false, theme:'system', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true, homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true, playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, threadedReplies:true, threadedReplyStyle:'youtube', openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false };
+  const defaults = { enabled:true, glassMode:false, theme:'system', accentColor:'', replyLineColor:'', density:'comfortable', motionMode:'full', showCardAuthor:true, showCardMeta:true, sidebarCollapsed:false, showSubscriptions:true, sidebarHistoryPreview:true, sidebarDynamicPreview:true, depthMotion:true, fastFeedUpdates:true, homeReuseCovers:true, homeEarlyPagination:true, homeFollowedShelf:true, homeLiveShelf:true, homeBangumiShelf:true, homePopularShelf:true, playerAmbient:true, playerVfi:false, playerVfiMode:'auto', playerVfiTargetFps:60, playerVfiScale:'auto', playerVfiAnimeMode:false, playerVfiHud:true, hoverPreview:true, hoverPreviewDelay:500, watchLaterQuick:true, watchActionCounts:'all', showWatchOperatorCards:false, searchSuggestions:true, hideAds:true, hideCommentDecorations:true, threadedReplies:true, threadedReplyStyle:'youtube', replyPaging:'pages', openHomeRecommendationsInNewTab:true, openWatchRecommendationsInNewTab:false };
   const homeSectionSettings = {followed:'homeFollowedShelf',live:'homeLiveShelf',bangumi:'homeBangumiShelf',popular:'homePopularShelf'};
   let settings = { ...defaults };
   let sidebarHiddenItems = [];
@@ -162,6 +162,7 @@
     const animate = options.animate === true && settings.motionMode !== 'none' && !matchMedia('(prefers-reduced-motion: reduce)').matches;
     const commit = () => {
       html.dataset.btTheme = theme;
+      Theme.applyColors(html, settings, theme);
       html.dataset.btWatchActionCounts = settings.watchActionCounts;
       html.classList.toggle('bt-show-watch-operator-cards', settings.showWatchOperatorCards === true);
       html.classList.toggle('bt-hide-ads', settings.hideAds !== false);
@@ -468,14 +469,17 @@
     ].includes(route));
     document.documentElement.toggleAttribute('data-bt-hide-comment-decorations', active && settings.hideCommentDecorations === true);
     document.documentElement.toggleAttribute('data-bt-threaded-replies', active && settings.threadedReplies === true);
+    document.documentElement.toggleAttribute('data-bt-reply-pages', active && settings.threadedReplies === true && settings.replyPaging !== 'continuous');
     document.documentElement.toggleAttribute('data-bt-threaded-bewly', active && settings.threadedReplies === true && settings.threadedReplyStyle === 'bewly');
   }
   function restoreNativePage() {
+    Theme.applyColors(document.documentElement, {});
     resetSidebarPreview();
     document.documentElement.classList.remove('bt-depth-motion');
     document.documentElement.removeAttribute('data-bt-hide-comment-decorations');
     document.documentElement.removeAttribute('data-bt-threaded-replies');
     document.documentElement.removeAttribute('data-bt-threaded-bewly');
+    document.documentElement.removeAttribute('data-bt-reply-pages');
     document.documentElement.removeAttribute('data-bt-watch-action-counts');
     document.documentElement.classList.remove('bt-show-watch-operator-cards');
     currentContext=null;mountedHref='';themeReveal.cancel();cancelStyleSwitch();motion.cancel();
@@ -1379,7 +1383,7 @@
         if(!settings.enabled)discardPrimedRead();
         mount('settings-change');return;
       }
-      if(changed.includes('hideCommentDecorations') || changed.includes('threadedReplies') || changed.includes('threadedReplyStyle'))syncCommentPreferences();
+      if(changed.includes('hideCommentDecorations') || changed.includes('threadedReplies') || changed.includes('threadedReplyStyle') || changed.includes('replyPaging'))syncCommentPreferences();
       if(changed.includes('homeEarlyPagination')&&currentContext?.route==='home')armInfiniteLoading();
       if(changed.some(key=>['sidebarHistoryPreview','sidebarDynamicPreview','sidebarCollapsed'].includes(key))){
         resetSidebarPreview();

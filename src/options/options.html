@@ -12,71 +12,77 @@
       <span class="settings-brand-mark"><img src="../../assets/icon.svg" alt="" aria-hidden="true"></span><strong data-i18n="settings_brand">BiliTube</strong>
     </a>
     <span class="settings-title" data-i18n="settings">设置</span>
+    <label class="settings-search">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="7"/><path d="m16 16 5 5"/></svg>
+      <input type="search" id="settingsSearch" aria-label="搜索设置" placeholder="搜索设置" data-i18n-attr="placeholder:settings_search;aria-label:settings_search">
+    </label>
   </header>
 
   <div class="settings-shell">
     <aside class="settings-nav" aria-label="设置导航" data-i18n-attr="aria-label:settings_nav_label">
-      <div class="settings-nav-title" data-i18n="settings">设置</div>
-      <a class="is-active" href="#appearance" data-i18n="appearance">外观</a>
-      <a href="#navigation" data-i18n="navigation">导航</a>
-      <a href="#home" data-i18n="home_section">首页</a>
-      <a href="#playback" data-i18n="playback">播放与预览</a>
-      <a href="#interaction" data-i18n="interaction">交互与动效</a>
-      <a href="#cards" data-i18n="cards">卡片信息</a>
-      <a href="#search" data-i18n="search_section">搜索</a>
-      <a href="#content" data-i18n="content">内容</a>
+      <a href="#appearance"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h5m4 0h7M4 17h10m4 0h2 M13 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0"/></svg><span data-i18n="general_tab">通用</span></a>
+      <a href="#home"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10 12 3l9 7v10h-6v-7H9v7H3Z"/></svg><span data-i18n="home_tab">首页与卡片</span></a>
+      <a href="#navigation"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M9 4v16"/></svg><span data-i18n="navigation_tab">导航与搜索</span></a>
+      <a href="#playback"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M10 9l5 3-5 3Z"/></svg><span data-i18n="playback">播放与预览</span></a>
+      <a href="#content"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h12q3 0 3 3v8q0 3-3 3h-8l-6 3v-4q-1-1-1-3V7q0-3 3-3M8 9h8M8 13h5"/></svg><span data-i18n="comment_tab">评论区</span></a>
       <div class="settings-nav-divider"></div>
       <p data-i18n="version_label">v0.13.3</p>
     </aside>
 
     <main class="settings">
-      <header class="page-head">
-        <h1 data-i18n="settings">设置</h1>
-        <p data-i18n="settings_intro">调整 BiliTube 的界面和浏览偏好。</p>
-      </header>
-
+      <p id="settingsEmpty" role="status" hidden data-i18n="settings_empty">没有找到相关设置，试试其他关键词。</p>
       <section class="group" id="appearance">
-        <div class="group-head"><h2 data-i18n="appearance">外观</h2><p data-i18n="appearance_desc">控制整站基础状态、界面材质与统一主题。</p></div>
+        <div class="group-head"><h2 data-i18n="general_tab">通用</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="enabled">启用 BiliTube</strong><small data-i18n="enabled_desc">关闭后恢复原版 Bilibili 页面。</small></span><input id="enabled" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="glass_mode">毛玻璃界面</strong><small data-i18n="glass_mode_desc">在标准界面和毛玻璃界面之间切换。</small></span><input id="glassMode" type="checkbox" aria-label="启用毛玻璃界面" data-i18n-attr="aria-label:glass_mode"></label>
-          <label class="row"><span><strong data-i18n="theme">主题</strong><small data-i18n="theme_desc">顶栏、侧栏和 BiliTube 重绘页面同步切换。</small></span><select id="theme"><option value="system" data-i18n="theme_system">跟随系统</option><option value="light" data-i18n="theme_light">浅色</option><option value="dark" data-i18n="theme_dark">深色</option></select></label>
+          <label class="row"><span><strong data-i18n="glass_mode">毛玻璃界面</strong></span><input id="glassMode" type="checkbox" aria-label="启用毛玻璃界面" data-i18n-attr="aria-label:glass_mode"></label>
+          <label class="row"><span><strong data-i18n="theme">主题</strong></span><select id="theme"><option value="system" data-i18n="theme_system">跟随系统</option><option value="light" data-i18n="theme_light">浅色</option><option value="dark" data-i18n="theme_dark">深色</option></select></label>
+          <div class="row color-row">
+            <span><strong id="accentTitle" data-i18n="accent_color">主题色</strong><small data-i18n="accent_desc">用于选中项、按钮和评论连线。</small></span>
+            <div class="colors" role="group" aria-labelledby="accentTitle">
+              <input id="accentColor" type="hidden">
+              <button type="button" class="auto-color" data-i18n="color_default">默认</button>
+            </div>
+          </div>
+          <label class="row"><span><strong data-i18n="hide_ads">隐藏已识别广告位</strong><small data-i18n="hide_ads_desc">隐藏已识别的 B站广告卡和横幅，不影响普通推荐内容。</small></span><input id="hideAds" type="checkbox"></label>
         </div>
       </section>
 
       <section class="group" id="navigation">
-        <div class="group-head"><h2 data-i18n="navigation">导航</h2><p data-i18n="navigation_desc">调整侧栏和视频推荐的打开方式。</p></div>
+        <div class="group-head"><h2 data-i18n="navigation">导航</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="sidebar_collapsed">默认折叠侧栏</strong><small data-i18n="sidebar_collapsed_desc">重绘页面默认使用 72px 紧凑侧栏；视频等原生页面仍通过菜单打开抽屉。</small></span><input id="sidebarCollapsed" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="recommend_new_tab">首页推荐在新标签页打开</strong><small data-i18n="recommend_new_tab_desc">首页推荐视频在新标签页打开；关闭后在当前标签页打开。</small></span><input id="openHomeRecommendationsInNewTab" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="watch_recommend_new_tab">播放页推荐在新标签页打开</strong><small data-i18n="watch_recommend_new_tab_desc">播放页右侧的推荐视频在新标签页打开；关闭后在当前标签页打开。</small></span><input id="openWatchRecommendationsInNewTab" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="recommend_new_tab">首页推荐在新标签页打开</strong></span><input id="openHomeRecommendationsInNewTab" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="watch_recommend_new_tab">播放页推荐在新标签页打开</strong></span><input id="openWatchRecommendationsInNewTab" type="checkbox"></label>
         </div>
         <section class="card sidebar-settings" aria-labelledby="sidebar-content-title">
           <header class="sidebar-settings-head">
             <h3 id="sidebar-content-title" data-i18n="sidebar_content">侧栏内容</h3>
-            <p data-i18n="sidebar_content_desc">勾选要在侧栏显示的入口。</p>
           </header>
           <label class="row"><span><strong data-i18n="show_subscriptions">显示订阅列表</strong><small data-i18n="show_subscriptions_desc">在左侧栏显示近期订阅 UP 主和直播状态。</small></span><input id="showSubscriptions" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="sidebar_history_preview">历史记录小窗</strong><small data-i18n="sidebar_history_preview_desc">悬停「历史记录」查看最近看过的视频，点击可从上次的位置继续播放。</small></span><input id="sidebarHistoryPreview" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="sidebar_dynamic_preview">动态视频小窗</strong><small data-i18n="sidebar_dynamic_preview_desc">悬停「动态」查看关注的 UP 主最近发布的视频。两个小窗也可以用右方向键打开。</small></span><input id="sidebarDynamicPreview" type="checkbox"></label>
-          <fieldset id="sidebarItems" class="sidebar-options" aria-labelledby="sidebar-content-title" disabled></fieldset>
+          <details class="sidebar-customize">
+            <summary data-i18n="sidebar_custom">自定义侧栏入口</summary>
+            <fieldset id="sidebarItems" class="sidebar-options" aria-labelledby="sidebar-content-title" disabled></fieldset>
+          </details>
         </section>
       </section>
 
       <section class="group" id="home">
-        <div class="group-head"><h2 data-i18n="home_section">首页</h2><p data-i18n="home_desc">调整推荐和封面的加载方式，选择首页显示的栏目。</p></div>
+        <div class="group-head"><h2 data-i18n="home_section">首页</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="home_reuse_covers">复用首页封面</strong><small data-i18n="home_reuse_covers_desc">优先使用 B 站原网页已请求的同一张封面，减少重复下载。下次加载推荐时生效。</small></span><input id="homeReuseCovers" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="home_early_pagination">提前加载下一页</strong><small data-i18n="home_early_pagination_desc">向下滚动时，提前约两屏加载下一页推荐，可能增加流量。浏览器提示节省流量时沿用原来的加载距离。</small></span><input id="homeEarlyPagination" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="home_followed">关注更新</strong><small data-i18n="home_followed_desc">显示“来自你的关注”横向 Shelf。</small></span><input id="homeFollowedShelf" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="home_live">正在直播</strong><small data-i18n="home_live_desc">显示直播推荐 Shelf。</small></span><input id="homeLiveShelf" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="home_bangumi">番剧最近更新</strong><small data-i18n="home_bangumi_desc">显示番剧更新 Shelf。</small></span><input id="homeBangumiShelf" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="home_popular">热门内容</strong><small data-i18n="home_popular_desc">显示热门视频 Shelf。</small></span><input id="homePopularShelf" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="home_followed">关注更新</strong></span><input id="homeFollowedShelf" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="home_live">正在直播</strong></span><input id="homeLiveShelf" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="home_bangumi">番剧最近更新</strong></span><input id="homeBangumiShelf" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="home_popular">热门内容</strong></span><input id="homePopularShelf" type="checkbox"></label>
         </div>
       </section>
 
       <section class="group" id="playback">
-        <div class="group-head"><h2 data-i18n="playback">播放与预览</h2><p data-i18n="playback_desc">播放页业务交互保持 Bilibili 原生，卡片预览由 BiliTube 提供。</p></div>
+        <div class="group-head"><h2 data-i18n="playback">播放与预览</h2></div>
         <div class="card">
           <label class="row">
             <span><strong data-i18n="watch_action_counts">播放页互动数量</strong><small data-i18n="watch_action_counts_desc">控制视频下方点赞、投币、收藏和分享的数字。</small></span>
@@ -86,16 +92,16 @@
               <option value="hidden" data-i18n="watch_action_counts_hidden">全部隐藏</option>
             </select>
           </label>
-          <label class="row"><span><strong data-i18n="watch_operator_cards">显示播放页运营推荐</strong><small data-i18n="watch_operator_cards_desc">在播放页的相关推荐中显示 B 站运营推荐卡片。</small></span><input id="showWatchOperatorCards" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="watch_operator_cards">显示播放页运营推荐</strong></span><input id="showWatchOperatorCards" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="player_ambient">播放器黑边模糊填充</strong><small data-i18n="player_ambient_desc">用当前画面的模糊颜色填充播放区域的留白，保持原画比例。</small></span><input id="playerAmbient" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="hover_preview">Hover 视频预览</strong><small data-i18n="hover_preview_desc">鼠标悬浮缩略图时播放无声预览，并保留底部拖动进度条。</small></span><input id="hoverPreview" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="preview_delay">预览启动延迟</strong><small data-i18n="preview_delay_desc">避免鼠标快速扫过卡片时频繁请求视频。</small></span><select id="hoverPreviewDelay" aria-label="预览启动延迟" data-i18n-attr="aria-label:preview_delay"><option value="250">250 ms</option><option value="500">500 ms</option><option value="750">750 ms</option></select></label>
+          <label class="row" id="previewDelayRow"><span><strong data-i18n="preview_delay">预览启动延迟</strong></span><select id="hoverPreviewDelay" aria-label="预览启动延迟" data-i18n-attr="aria-label:preview_delay"><option value="250">250 ms</option><option value="500">500 ms</option><option value="750">750 ms</option></select></label>
           <label class="row"><span><strong data-i18n="watch_later_quick">稍后再看快捷按钮</strong><small data-i18n="watch_later_quick_desc">悬停在封面上时，显示稍后再看按钮。</small></span><input id="watchLaterQuick" type="checkbox"></label>
         </div>
 
-        <section class="card vfi-settings" aria-labelledby="vfi-settings-title">
+        <details class="card vfi-settings">
+          <summary data-i18n="vfi_section_title">AI 视频补帧（WebGPU · 实验性）</summary>
           <header class="sidebar-settings-head">
-            <h3 id="vfi-settings-title" data-i18n="vfi_section_title">AI 视频补帧（WebGPU · 实验性）</h3>
             <p data-i18n="vfi_section_desc">使用本地 WebGPU 运行 MIT 协议的 RIFE v4.25-lite 模型实时插帧，仅作用于视频层，不影响弹幕、字幕与控制栏（DRM 加密视频自动回退）。</p>
           </header>
           <label class="row"><span><strong data-i18n="vfi_enabled">启用 AI 视频补帧</strong><small data-i18n="vfi_enabled_desc">需先在下方下载或导入模型权重；播放原生高帧率或暂停时自动待机。</small></span><input id="playerVfi" type="checkbox"></label>
@@ -162,11 +168,11 @@
               <span id="vfiProgressText"></span>
             </div>
           </div>
-        </section>
+        </details>
       </section>
 
       <section class="group" id="interaction">
-        <div class="group-head"><h2 data-i18n="interaction">交互与动效</h2><p data-i18n="interaction_desc">控制页面密度和动画反馈的强弱，原生播放器操作不受影响。</p></div>
+        <div class="group-head"><h2 data-i18n="interaction">交互与动效</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="density">页面密度</strong><small data-i18n="density_desc">紧凑模式会缩小卡片间距、侧栏行高和内容留白。</small></span><select id="density"><option value="comfortable" data-i18n="density_comfortable">舒适</option><option value="compact" data-i18n="density_compact">紧凑</option></select></label>
           <label class="row"><span><strong data-i18n="motion">动效强度</strong><small data-i18n="motion_desc">选择完整、轻量或关闭 BiliTube 外层过渡与悬停动画。</small></span><select id="motionMode"><option value="full" data-i18n="motion_full">完整</option><option value="subtle" data-i18n="motion_subtle">轻量</option><option value="none" data-i18n="motion_none">关闭</option></select></label>
@@ -176,38 +182,63 @@
       </section>
 
       <section class="group" id="cards">
-        <div class="group-head"><h2 data-i18n="cards">卡片信息</h2><p data-i18n="cards_desc">调整推荐、搜索和频道卡片里显示的辅助信息。</p></div>
+        <div class="group-head"><h2 data-i18n="cards">卡片信息</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="show_author">显示作者信息</strong><small data-i18n="show_author_desc">显示 UP 主头像和作者名，关闭后保留标题与缩略图。</small></span><input id="showCardAuthor" type="checkbox"></label>
-          <label class="row"><span><strong data-i18n="show_meta">显示观看数据</strong><small data-i18n="show_meta_desc">显示观看数、发布时间等卡片元数据。</small></span><input id="showCardMeta" type="checkbox"></label>
+          <label class="row"><span><strong data-i18n="show_meta">显示观看数据</strong></span><input id="showCardMeta" type="checkbox"></label>
         </div>
       </section>
 
       <section class="group" id="search">
-        <div class="group-head"><h2 data-i18n="search_section">搜索</h2><p data-i18n="search_desc">管理输入关键词时显示的搜索建议。</p></div>
+        <div class="group-head"><h2 data-i18n="search_section">搜索</h2></div>
         <div class="card">
           <label class="row"><span><strong data-i18n="search_suggestions">实时搜索建议</strong><small data-i18n="search_suggestions_desc">输入关键词约 180ms 后显示 Bilibili 官方联想词。</small></span><input id="searchSuggestions" type="checkbox"></label>
         </div>
       </section>
 
       <section class="group" id="content">
-        <div class="group-head"><h2 data-i18n="content">内容</h2><p data-i18n="content_desc">控制 BiliTube 对页面非核心内容的处理。</p></div>
+        <div class="group-head"><h2 data-i18n="comment_tab">评论区</h2></div>
         <div class="card">
-          <label class="row"><span><strong data-i18n="hide_ads">隐藏已识别广告位</strong><small data-i18n="hide_ads_desc">隐藏已识别的 B站广告卡和横幅，不影响普通推荐内容。</small></span><input id="hideAds" type="checkbox"></label>
           <label class="row"><span><strong data-i18n="threaded_replies">树状评论回复</strong><small data-i18n="threaded_replies_desc">沿头像连线显示对话，可随时切回 B 站原生回复布局。</small></span><input id="threadedReplies" type="checkbox"></label>
-          <label class="row" id="threadedReplyStyleRow"><span><strong data-i18n="threaded_reply_style">评论回复样式</strong><small data-i18n="threaded_reply_style_desc">两种样式都按回复对象分层。YouTube 可收起整组，Bewly 可单独收起每个分支。</small></span><select id="threadedReplyStyle"><option value="youtube" data-i18n="threaded_reply_style_youtube">YouTube（默认）</option><option value="bewly" data-i18n="threaded_reply_style_bewly">Bewly · 树状分支</option></select></label>
+          <label class="row" id="replyPagingRow">
+            <span><strong data-i18n="reply_paging">二级评论翻页</strong><small data-i18n="reply_paging_desc">按页浏览可跳页、追加一页或加载全部。连续加载只显示「显示更多回复」。</small></span>
+            <select id="replyPaging">
+              <option value="pages" data-i18n="reply_pages">按页浏览</option>
+              <option value="continuous" data-i18n="reply_continuous">连续加载</option>
+            </select>
+          </label>
+          <label class="row" id="threadedReplyStyleRow"><span><strong data-i18n="threaded_reply_style">评论回复样式</strong><small data-i18n="threaded_reply_style_desc">YouTube 可整组收起，Bewly 可单独收起每个分支。</small></span><select id="threadedReplyStyle"><option value="youtube" data-i18n="threaded_reply_style_youtube">YouTube</option><option value="bewly" data-i18n="threaded_reply_style_bewly">Bewly</option></select></label>
+          <div class="row color-row" id="replyLineColorRow">
+            <span><strong id="lineTitle" data-i18n="reply_line_color">树状连线颜色</strong><small data-i18n="line_desc">可单独调色，不影响其他界面。</small></span>
+            <div class="colors" role="group" aria-labelledby="lineTitle">
+              <input id="replyLineColor" type="hidden">
+              <button type="button" class="auto-color" data-i18n="color_follow">跟随主题</button>
+            </div>
+          </div>
           <label class="row"><span><strong data-i18n="hide_comment_decorations">隐藏评论区装饰</strong><small data-i18n="hide_comment_decorations_desc">隐藏大会员标识、等级图标、头像挂件和粉丝铭牌，并统一昵称颜色。</small></span><input id="hideCommentDecorations" type="checkbox"></label>
         </div>
+        <figure class="reply-preview" id="replyPreview">
+          <figcaption data-i18n="reply_preview">回复预览</figcaption>
+          <div class="sample">
+            <span class="sample-face" aria-hidden="true">A</span>
+            <div><b>Aria</b><span data-i18n="sample_question">这段延时摄影是在哪拍的？</span><small data-i18n="sample_time">12 分钟前</small></div>
+            <div class="sample">
+              <span class="sample-face" aria-hidden="true">M</span>
+              <div><b>Milo</b><span data-i18n="sample_answer">海边的灯塔下，等到了日落。</span><small data-i18n="sample_time2">8 分钟前</small></div>
+              <div class="sample">
+                <span class="sample-face" aria-hidden="true">A</span>
+                <div><b>Aria</b><span data-i18n="sample_thanks">谢谢，光线真好看！</span><small data-i18n="sample_time3">刚刚</small></div>
+              </div>
+            </div>
+          </div>
+        </figure>
       </section>
 
-      <section class="about-card" aria-label="播放页兼容说明" data-i18n-attr="aria-label:native_first_title">
-        <strong data-i18n="native_first_title">Native-first 播放页</strong>
-        <p data-i18n="native_first_description">BiliTube 为 B 站提供统一导航、内容排版和播放界面。播放、互动和账号操作使用 B 站原生组件。</p>
-      </section>
     </main>
   </div>
   <div id="status" role="status" aria-live="polite"></div>
   <script src="../core/i18n.js"></script>
+  <script src="../core/theme.js"></script>
   <script src="../core/ui.js"></script>
   <script src="../core/vfi-model-format.js"></script>
   <script src="../core/vfi-model-store.js"></script>

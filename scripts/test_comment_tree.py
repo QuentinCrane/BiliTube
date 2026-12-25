@@ -61,4 +61,158 @@ with sync_playwright() as pw:
  p.locator('#mode').uncheck()
  expect(mention.first).to_be_visible()
  expect(rw('108').locator('#contents')).to_have_text('回复 @阿澈 :正文里还有 @小林')
+
+ # Issue #4. Native pagination replaces the current list; the first ten
+ # must remain interactive while the other pages are joined by reply ID.
+ def start_pages():
+  p.goto(fixture.resolve().as_uri()+'?pages&continuous')
+  expect(more).to_have_text('显示更多回复')
+  expect(pager).to_be_hidden()
+  expect(items).to_have_count(10)
+  assert p.evaluate('mock.calls') == []
+
+ p.set_viewport_size({'width':850,'height':825})
+ more=p.locator('.bt-more-replies button')
+ pager=p.locator('#pagination')
+ items=p.locator('bili-comment-reply-renderer')
+ start_pages()
+ if args.output:p.locator('main').screenshot(path=args.output/'first-ten.png')
+ rw('101').get_by_role('button',name='赞').click()
+ more.click()
+ expect(items).to_have_count(22)
+ expect(more).to_be_hidden()
+ expect(pager).to_be_hidden()
+ expect(rw('101')).to_have_attribute('data-last-action','赞')
+ expect(rw('121')).to_have_attribute('data-bt-reply','')
+ assert p.evaluate('mock.calls') == [2,3]
+ assert pos('101')['x'] < pos('102')['x'] < pos('111')['x'] < pos('121')['x']
+ assert pos('111')['y'] < pos('121')['y'] < pos('112')['y'] < pos('104')['y']
+ assert pos('112')['x'] == pos('102')['x']
+ if args.output:
+  p.evaluate('scrollTo(0,0)')
+  p.screenshot(path=args.output/'cross-page.png')
+ style.select_option('bewly')
+ expect(but).to_have_count(5)
+ expect(items).to_have_count(22)
+ p.get_by_role('button',name='收起阿澈的回复').click()
+ expect(rw('121')).to_be_hidden()
+ expect(rw('112')).to_be_visible()
+ p.locator('#mode').uncheck()
+ expect(pager).to_be_visible()
+ expect(items).to_have_count(10)
+ assert p.evaluate('replies.list === mock.pages[0]')
+
+ start_pages()
+ style.select_option('bewly')
+ p.evaluate('mock.fail = 3')
+ more.click()
+ expect(more).to_have_text('重试')
+ expect(items).to_have_count(20)
+ p.evaluate('mock.fail = 0; mock.pages[2].unshift(mock.pages[1][0])')
+ more.click()
+ expect(items).to_have_count(22)
+ expect(more).to_be_hidden()
+ assert p.evaluate('mock.calls') == [2,3,3]
+ assert pos('121')['x'] > pos('111')['x']
+
+ start_pages()
+ p.evaluate('mock.delay = 500')
+ more.click()
+ expect(more).to_have_text('暂停')
+ more.click()
+ expect(more).to_have_text('显示更多回复')
+ p.wait_for_timeout(600)
+ expect(items).to_have_count(10)
+ more.click()
+ p.locator('#mode').uncheck()
+ p.wait_for_timeout(600)
+ expect(pager).to_be_visible()
+ expect(items).to_have_count(10)
+ assert p.evaluate('mock.calls') == [2,2]
+
+ # Enabling the feature while already on page two must fetch page one too.
+ p.evaluate('replies.currentPage=2; replies.list=mock.pages[1]; mock.calls=[]; mock.delay=30')
+ p.locator('#mode').check()
+ more.click()
+ expect(items).to_have_count(22)
+ expect(more).to_be_hidden()
+ assert p.evaluate('mock.calls') == [1,3]
+ assert pos('111')['x'] > pos('102')['x']
+ p.locator('#mode').uncheck()
+ expect(items).to_have_count(10)
+ assert p.evaluate('replies.list === mock.pages[1]')
+
+ # Login and unavailable data must leave native navigation accessible.
+ p.evaluate('replies.user=null; mock.calls=[]')
+ p.locator('#mode').check()
+ expect(bar).to_be_visible()
+ expect(pager).to_be_visible()
+ expect(more).to_have_count(0)
+ assert p.evaluate('mock.calls') == []
+ p.locator('#mode').uncheck()
+ expect(bar).to_have_count(0)
+ p.evaluate("""() => {
+   replies.user={mid:42}
+   replies.currentPage=1
+   replies.cacheList=mock.pages[0].slice(0,2)
+   replies.list=replies.cacheList.slice()
+ }""")
+ p.locator('#mode').check()
+ expect(more).to_have_text('重试')
+ more.click()
+ expect(items).to_have_count(10)
+ expect(more).to_have_text('显示更多回复')
+ assert p.evaluate('mock.calls') == [1]
+ p.evaluate('mock.pages[1][0].root_str="another-thread"')
+ more.click()
+ expect(more).to_have_text('重试')
+ expect(items).to_have_count(10)
+ assert p.evaluate('mock.calls') == [1,2]
+ print('PASS: first ten, continuous loading, cross-page parents, style switch, retry, dedup, pause, opt-out, page-two entry')
+ p.goto(fixture.resolve().as_uri()+'?pages')
+ links=p.locator('.bt-page-links')
+ jump=links.locator('select')
+ expect(jump).to_have_value('1')
+ expect(pager).to_be_hidden()
+ expect(items).to_have_count(10)
+ if args.output:
+  p.locator('main').screenshot(path=args.output/'pages.png')
+  p.locator('#expander-footer').screenshot(path=args.output/'pager.png')
+ links.get_by_text('下一页').click()
+ expect(jump).to_have_value('2')
+ expect(items).to_have_count(12)
+ expect(rw('111')).to_have_attribute('data-bt-reply','')
+ assert pos('101')['x'] < pos('102')['x'] < pos('111')['x']
+ expect(rw('103')).to_have_count(0)
+ if args.output:p.locator('main').screenshot(path=args.output/'page-two.png')
+ links.get_by_text('上一页').click()
+ expect(items).to_have_count(10)
+ jump.select_option('3')
+ expect(items).to_have_count(6)
+ expect(rw('121')).to_have_attribute('data-bt-reply','')
+ assert pos('121')['x'] > pos('111')['x']
+ links.get_by_text('1',exact=True).click()
+ expect(items).to_have_count(10)
+ p.get_by_role('button',name='加载更多').click()
+ expect(items).to_have_count(20)
+ p.get_by_role('button',name='加载全部').click()
+ expect(items).to_have_count(22)
+ assert p.evaluate('mock.calls') == [2,3]
+ p.reload()
+ style.select_option('bewly')
+ p.set_viewport_size({'width':390,'height':844})
+ links.get_by_text('3',exact=True).click()
+ expect(items).to_have_count(6)
+ expect(jump).to_have_value('3')
+ assert p.evaluate('mock.calls') == [3,2]
+ assert p.evaluate('document.body.scrollWidth <= innerWidth')
+ p.get_by_role('button',name='收起',exact=True).click()
+ expect(rw('121')).to_be_hidden()
+ but.first.click()
+ expect(rw('121')).to_be_visible()
+ p.locator('#paging').select_option('continuous')
+ expect(more).to_have_text('显示更多回复')
+ more.click()
+ expect(items).to_have_count(22)
+ print('PASS: numbered pages, jump with ancestor lookup, cached navigation, append, load all and mobile')
  b.close();print('PASS: relation/order, curves, nested+root folds/restoration, keyboard, native action, pagination, orphan, opt-out cleanup, narrow viewport')
