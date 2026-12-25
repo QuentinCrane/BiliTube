@@ -4,12 +4,6 @@
   "name": "__MSG_ext_name__",
   "version": "0.13.3",
   "description": "__MSG_ext_description__",
-  "browser_specific_settings": {
-    "gecko": {
-      "id": "bilitube@extension",
-      "strict_min_version": "128.0"
-    }
-  },
   "permissions": [
     "storage"
   ],
@@ -44,10 +38,7 @@
       ]
     }
   ],
-  "options_ui": {
-    "page": "src/options/options.html",
-    "open_in_tab": true
-  },
+  "options_page": "src/options/options.html",
   "content_scripts": [
     {
       "matches": [
@@ -81,7 +72,6 @@
         "src/styles/native.css"
       ],
       "js": [
-        "src/core/browser-polyfill.js",
         "src/core/i18n.js",
         "src/core/policy.js",
         "src/page/preflight.js",
@@ -110,13 +100,6 @@
     }
   ],
   "background": {
-    "service_worker": "src/background.js",
-    "scripts": [
-      "src/core/browser-polyfill.js",
-      "src/core/wbi.js",
-      "src/core/vfi-model-format.js",
-      "src/core/vfi-model-store.js",
-      "src/background.js"
-    ]
+    "service_worker": "src/background.js"
   }
 }

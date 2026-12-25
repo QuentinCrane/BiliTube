@@ -12,7 +12,6 @@ function loc(url) {
 
 test('route policy only replaces supported core pages', () => {
   assert.deepEqual(Policy.resolve(loc('https://www.bilibili.com/')), { route: 'home', strategy: 'replace' });
-  assert.deepEqual(Policy.resolve(loc('https://www.bilibili.com/index.html')), { route: 'home', strategy: 'replace' });
   assert.deepEqual(Policy.resolve(loc('https://www.bilibili.com/video/BV1abc')), { route: 'watch', strategy: 'decorate' });
   assert.deepEqual(Policy.resolve(loc('https://space.bilibili.com/12345')), { route: 'space-home', strategy: 'replace', mid: '12345' });
   assert.deepEqual(Policy.resolve(loc('https://space.bilibili.com/12345/upload')), { route: 'space-upload', strategy: 'replace', mid: '12345' });

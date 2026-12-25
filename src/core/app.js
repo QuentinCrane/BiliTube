@@ -3,27 +3,23 @@
   if (window.__bilitubeCoreAppInstalled) return;
   window.__bilitubeCoreAppInstalled = true;
 
-  const Policy = globalThis.BiliTubePolicy;
-  const Theme = globalThis.BiliTubeTheme;
-  const Data = globalThis.BiliTubeData;
-  const ApiClient = globalThis.BiliTubeApiClient;
-  const NativeVisibility = globalThis.BiliTubeNativeVisibility;
-  const NativeAdapter = globalThis.BiliTubeNativeAdapter;
-  const Extract = globalThis.BiliTubeExtract;
-  const Preview = globalThis.BiliTubePreview;
-  const Motion = globalThis.BiliTubeMotion;
-  const Shell = globalThis.BiliTubeShell;
-  const Watch = globalThis.BiliTubeWatch;
-  if (!Policy || !Theme || !Data || !ApiClient || !NativeVisibility || !NativeAdapter || !Extract || !Preview || !Motion || !Shell || !Watch) {
-    document.documentElement?.classList.remove('bilitube-core-preflight', 'bilitube-watch-preflight');
-    console.warn('[BiliTube] 核心模块未加载，已恢复原页面');
-    return;
-  }
+  const Policy = window.BiliTubePolicy;
+  const Theme = window.BiliTubeTheme;
+  const Data = window.BiliTubeData;
+  const ApiClient = window.BiliTubeApiClient;
+  const NativeVisibility = window.BiliTubeNativeVisibility;
+  const NativeAdapter = window.BiliTubeNativeAdapter;
+  const Extract = window.BiliTubeExtract;
+  const Preview = window.BiliTubePreview;
+  const Motion = window.BiliTubeMotion;
+  const Shell = window.BiliTubeShell;
+  const Watch = window.BiliTubeWatch;
+  if (!Policy || !Theme || !Data || !ApiClient || !NativeVisibility || !NativeAdapter || !Extract || !Preview || !Motion || !Shell || !Watch) return;
   if (document.contentType && document.contentType !== 'text/html' && document.contentType !== 'application/xhtml+xml') return;
   if (Policy.resolve(location).route === 'resource') return;
   const hasBridge = Policy.usesBridge(location.hostname);
   const T = (key, fallback, substitutions) => {
-    const i18n = globalThis.BiliTubeI18n;
+    const i18n = window.BiliTubeI18n;
     return i18n && typeof i18n.t === 'function' ? i18n.t(key, fallback, substitutions) : fallback;
   };
 
@@ -101,7 +97,7 @@
   const watch = Watch.createDecorator(document);
   const nativeAdapter = NativeAdapter.createAdapter(document);
   const sidebarReads = new Map();
-  const sidebarPreview = globalThis.BiliTubeSidebarPreview?.createController(document,loadSidebarVideos);
+  const sidebarPreview = window.BiliTubeSidebarPreview?.createController(document,loadSidebarVideos);
   let preview;
   preview = Preview.createController({
     requestMedia: async (bvid, cid) => {
@@ -437,7 +433,7 @@
           current[key]=value;if(row.__btSearchSource)row.__btSearchSource[key]=value;
         }
         current.__btDetailsLoaded=true;if(row.__btSearchSource)row.__btSearchSource.__btDetailsLoaded=true;
-        globalThis.BiliTubeUI.updateSearchRow(row,current,callbacks);
+        window.BiliTubeUI.updateSearchRow(row,current,callbacks);
       }).catch(()=>{}).finally(()=>{searchDetailActive--;pumpSearchDetails();});
     }
   }
@@ -1417,8 +1413,8 @@
         }
         const contentKeys=['showCardAuthor','showCardMeta',...shelfKeys];
         if(changed.some(key=>contentKeys.includes(key)))renderReplace(currentContext,false);
-        if(changed.includes('watchLaterQuick'))globalThis.BiliTubeUI.updateQuickControls(shell.getRoot(),callbacks);
-        if(changed.includes('openHomeRecommendationsInNewTab')&&currentContext.route==='home')globalThis.BiliTubeUI.updateRecommendationTargets(shell.getRoot(),settings.openHomeRecommendationsInNewTab!==false);
+        if(changed.includes('watchLaterQuick'))window.BiliTubeUI.updateQuickControls(shell.getRoot(),callbacks);
+        if(changed.includes('openHomeRecommendationsInNewTab')&&currentContext.route==='home')window.BiliTubeUI.updateRecommendationTargets(shell.getRoot(),settings.openHomeRecommendationsInNewTab!==false);
       }
     };
 

@@ -41,7 +41,7 @@
     }
 
     if (!site || site === 'www') {
-      if (pathname === '/' || pathname === '/index.html') return { route: 'home', strategy: 'replace' };
+      if (pathname === '/' || pathname === '') return { route: 'home', strategy: 'replace' };
       if (/^\/dynamic\/?$/.test(pathname)) return { route: 'dynamic', strategy: 'replace' };
       if (/^\/video\/(?:BV[0-9A-Za-z]+|av\d+)\/?$/.test(pathname)) return { route: 'watch', strategy: 'decorate' };
       if (/^\/(?:history|account\/history)(?:\/|$)/.test(pathname)) return { route: 'history', strategy: 'adapt' };
